@@ -2,7 +2,7 @@
 // Code, pages and data: network first, so an update shows on the next load; the last copy is used offline.
 // Art and fonts: cache first (their file names change when the picture does). Nothing is precached beyond
 // the engine, so the cache holds only what this device has opened.
-const VERSION = 'b7';
+const VERSION = 'b8';
 const CODE = `companion-code-${VERSION}`, ART = `companion-art-${VERSION}`;
 const ENGINE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'app/app.css', 'app/main.js', 'app/core.js', 'app/views.js',
   'app/items.js', 'app/events.js', 'app/units.js', 'app/offline.js', 'app/visioncards.js', 'app/espers.js', 'app/box.js',
