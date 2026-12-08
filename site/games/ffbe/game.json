@@ -839,7 +839,8 @@
       "Levels: Light, Solid, Strong. For example mitigation of 30% or more is Solid and 50% or more Strong; party ATK/MAG buffs of 100% are Solid and 200% Strong; breaks of 55% are Solid and 75% Strong; a full physical cover is Strong.",
       "Damage power (0–100) blends the strongest damage skill times casts a turn (45%), when the unit came out (40%: power crept up over the years) and whether the wiki lists damage as its job (15 points). Chain boosts, gear and espers are not counted, so it is a rough guide, not a ranking.",
       "An event's needs come from its wiki page: the boss infobox (race, element and status resistances, break notes, HP) and the boss's listed attacks (physical or magic, single or party-wide, ailments, dispels, instant KO). Events without listed attacks get a general set of needs.",
-      "Auto-pick tries every unit in your box for each slot, keeps the best, then swaps slots until no single swap helps. It never puts two units with the same name in one party. The friend slot is filled from every unit in the game."
+      "Auto-pick tries every unit in your box for each slot, keeps the best, then swaps slots until no single swap helps. It never puts two units with the same name in one party. The friend slot is filled from every unit in the game.",
+      "Leave out: units you mark as reserves (tap a unit in My Box, or a slot here) are skipped by auto-pick and the picker. For an event, units that were not out yet on its start date on its server are skipped too, and older units come at the best form they had then (on Global, 7★ from March 2018 and Neo Vision from August 2020). Units with no recorded release date count as out."
     ]
   },
   "save": {

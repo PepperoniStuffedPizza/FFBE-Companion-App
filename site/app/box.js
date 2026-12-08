@@ -1,6 +1,7 @@
 // box.js: "My Box", the units (and vision cards) the reader owns, kept in this browser.
 // One record per copy, so a box can hold a 7★ and a 5★ of the same unit, or NV copies at different EX levels.
-// Storage: localStorage "<game>:box" = { v: 1, units: { uid: [{ f: '7★' }, { f: 'NV', ex: 2 }] }, vcs: { id: n }, added: { key: time } }
+// Storage: localStorage "<game>:box" = { v: 1, units: { uid: [{ f: '7★' }, { f: 'NV', ex: 2 }] }, vcs: { id: n }, added: { key: time },
+//   reserve: { uid: 1 } } (units the reader keeps in reserve: the Team Builder can leave them out)
 // Copies filled from a game save carry s: 1, and saveVcs holds the vision-card counts it added, so importing a
 // newer save replaces exactly those and keeps whatever was added by hand.
 import { G, load, rows, h, img, fmt, store, toast, search } from './core.js';
@@ -9,12 +10,20 @@ import { isOffline, scoped } from './offline.js';
 
 // one box per side: "box" (Official) and "offline.box" (Exvius Offline, where a save import fills it)
 const KEY = () => scoped('box');
-const empty = () => ({ v: 1, units: {}, vcs: {}, added: {} });
+const empty = () => ({ v: 1, units: {}, vcs: {}, added: {}, reserve: {} });
 export function readBox() {
   const b = store.get(KEY(), null);
   return b && b.v === 1 ? { ...empty(), ...b } : empty();
 }
 export function writeBox(b) { store.set(KEY(), b); dispatchEvent(new CustomEvent('box-change')); }
+// reserves: units marked to sit out of team building (the mark stays if the last copy goes, so a re-import keeps it)
+export const isReserve = id => !!readBox().reserve[id];
+export function setReserve(id, on) {
+  const b = readBox();
+  b.reserve = { ...b.reserve };
+  if (on) b.reserve[id] = 1; else delete b.reserve[id];
+  writeBox(b);
+}
 
 // units: [{ uid, f, ex? }] one per copy; vcs: { id: copies }. Returns what changed.
 export function fillFromSave(units, vcs) {
@@ -69,7 +78,7 @@ export function summary(list) {
 const BOX_FORMS = new Set(['1★', '2★', '3★', '4★', '5★', '6★', '7★', 'NV', 'NV+']);
 function cleanBoxFile(d, units, vcs) {
   if (!d || typeof d !== 'object' || d.v !== 1 || !d.units || typeof d.units !== 'object' || Array.isArray(d.units)) throw new Error('this is not a My Box export');
-  const out = { units: {}, vcs: {}, added: {} };
+  const out = { units: {}, vcs: {}, added: {}, reserve: {} };
   for (const [id, list] of Object.entries(d.units).slice(0, 20000)) {
     if (!/^\d{1,12}$/.test(id) || !units.has(id) || !Array.isArray(list)) continue;
     const copies = list.slice(0, 200).filter(c => c && BOX_FORMS.has(c.f)).map(c => ({ f: c.f, ...(Number.isInteger(c.ex) && c.ex >= 1 && c.ex <= 3 && (c.f === 'NV' || c.f === 'NV+') ? { ex: c.ex } : {}) }));
@@ -78,6 +87,7 @@ function cleanBoxFile(d, units, vcs) {
   for (const [id, n] of Object.entries(d.vcs && typeof d.vcs === 'object' ? d.vcs : {}).slice(0, 20000)) {
     if (/^\d{1,12}$/.test(id) && vcs.has(id) && Number.isInteger(n) && n > 0) { out.vcs[id] = Math.min(n, 9999); out.added[`v:${id}`] = Date.now(); }
   }
+  for (const id of Object.keys(d.reserve && typeof d.reserve === 'object' ? d.reserve : {}).slice(0, 20000)) if (/^\d{1,12}$/.test(id) && units.has(id)) out.reserve[id] = 1;
   if (!Object.keys(out.units).length && !Object.keys(out.vcs).length) throw new Error('no units or vision cards this companion knows are in it');
   return out;
 }
@@ -103,11 +113,13 @@ export function openUnitEditor(u, onDone) {
       h('button.copy-x', { type: 'button', 'aria-label': `Remove copy ${i + 1}`, onclick() { copies.splice(i, 1); save(); draw(); } }, '×')))
       : [h('li.dim', 'Not in your box yet. Add a copy below.')]));
   };
+  const res = h('label.tswitch.copy-res', h('input', { type: 'checkbox', role: 'switch', checked: isReserve(u.id) || null, onchange(e) { setReserve(u.id, e.target.checked); } }),
+    h('span', 'In reserve: the Team Builder can leave it out'));
   const add = h('div.copy-add', h('span.fg-l', 'Add a copy'),
     h('div.fg-chips', forms.map(f => h('button.chip', { type: 'button', onclick() { copies.push({ f }); save(); draw(); } }, `+ ${f}`))));
   const dlg = h('dialog.boxdlg', { 'aria-label': `${u.name} in your box` },
     h('div.bd-head', u.icon ? img(u.icon, '', { w: 56, h: 38, cls: 'uic' }) : null, h('div', h('p.bd-t', u.name), h('p.dim.small', `${u.rarity}${u.maxRarity && u.maxRarity !== u.rarity ? ` → ${u.maxRarity}` : ''} · each copy can sit at its own rarity`))),
-    listEl, add,
+    listEl, add, res,
     h('div.bd-foot', h('a.linkbtn', { href: `#/unit/${u.id}`, onclick() { dlg.close(); } }, 'Open unit page'), h('button.btn.sm', { type: 'button', onclick() { dlg.close(); } }, 'Done')));
   dlg.addEventListener('close', () => { dlg.remove(); onDone?.(); });
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); // tap the backdrop to close
@@ -150,13 +162,13 @@ export async function boxView() {
   const [ui, vi] = await Promise.all([load('data/units.json'), load('data/visioncards.json')]);
   const units = new Map(rows(ui).map(u => [u.id, u]));
   const vcs = new Map(rows(vi).map(v => [v.id, v]));
-  const st = Object.assign({ kind: null, form: null, server: null, sort: 'added' }, store.get('box.filter', {}));
+  const st = Object.assign({ kind: null, form: null, server: null, res: null, sort: 'added' }, store.get('box.filter', {}));
   const grid = h('div.boxgrid'), count = h('p.status-line', { role: 'status' }), stats = h('div.answers', { role: 'list' });
 
   const entries = () => {
     const b = readBox();
     return [
-      ...Object.entries(b.units).filter(([id]) => units.has(id)).map(([id, list]) => ({ kind: 'unit', id, rec: units.get(id), list, added: b.added[`u:${id}`] || 0 })),
+      ...Object.entries(b.units).filter(([id]) => units.has(id)).map(([id, list]) => ({ kind: 'unit', id, rec: units.get(id), list, added: b.added[`u:${id}`] || 0, res: !!b.reserve[id] })),
       ...Object.entries(b.vcs).filter(([id]) => vcs.has(id)).map(([id, n]) => ({ kind: 'vc', id, rec: vcs.get(id), n, added: b.added[`v:${id}`] || 0 })),
     ];
   };
@@ -170,7 +182,7 @@ export async function boxView() {
       quick('Neo Vision', h('b.big', fmt.num(nv)), 'units with an NV copy'),
       quick('7★', h('b.big', fmt.num(uAll.filter(e => e.list.some(c => c.f === '7★')).length)), 'units'),
       quick('Vision Cards', h('b.big', fmt.num(all.filter(e => e.kind === 'vc').length)), `${fmt.num(all.filter(e => e.kind === 'vc').reduce((n, e) => n + e.n, 0))} copies`));
-    let shown = all.filter(e => (!st.kind || e.kind === st.kind) && (!st.server || e.rec.server === st.server) && (!st.form || (e.kind === 'unit' && e.list.some(c => c.f === st.form))));
+    let shown = all.filter(e => (!st.kind || e.kind === st.kind) && (!st.server || e.rec.server === st.server) && (!st.form || (e.kind === 'unit' && e.list.some(c => c.f === st.form))) && (!st.res || (e.kind === 'unit' && (st.res === 'in') === e.res)));
     shown.sort(st.sort === 'name' ? (a, b) => a.rec.name.localeCompare(b.rec.name)
       : st.sort === 'rarity' ? (a, b) => (RANK[bestForm(b.list)?.f] || 0) - (RANK[bestForm(a.list)?.f] || 0) || a.rec.name.localeCompare(b.rec.name)
         : (a, b) => b.added - a.added);
@@ -189,7 +201,7 @@ export async function boxView() {
       e.rec.icon ? img(e.rec.icon, '', { w: 56, h: 38, cls: 'uic' }) : h('span.ph-ic', { 'data-tone': 'nv', style: { width: '40px', height: '40px' }, 'aria-hidden': 'true' }),
       h('span.bt-n', e.rec.name),
       h('span.bt-f', best ? h('b', formLabel(best)) : null, e.list.length > 1 ? h('span.dim', ` +${e.list.length - 1}`) : null),
-      h('span.bt-all', summary(e.list)));
+      h('span.bt-all', summary(e.list)), e.res ? h('span.bt-res', 'Reserve') : null);
   };
   const vcCard = e => h('a.boxtile.vc', { href: `#/vc/${e.id}` },
     e.rec.icon ? img(e.rec.icon, '', { w: 45, h: 60, cls: 'vcart' }) : h('span.ph-ic', { 'data-tone': 'violet', style: { width: '40px', height: '40px' }, 'aria-hidden': 'true' }),
@@ -219,6 +231,7 @@ export async function boxView() {
     { key: 'kind', label: 'Kind', opts: () => [['unit', 'Units'], ['vc', 'Vision Cards']] },
     { key: 'form', label: 'Held at', opts: () => ['NV+', 'NV', '7★', '6★', '5★', '4★', '3★'].map(f => [f, f]) },
     { key: 'server', label: 'Server', opts: () => [['GL', 'Global'], ['JP', 'Japan only']] },
+    { key: 'res', label: 'Reserve', opts: () => [['in', 'In reserve'], ['out', 'Not in reserve']] },
   ], st, () => { store.set('box.filter', st); draw(); });
   const sort = h('select.sel', { 'aria-label': 'Sort', onchange(e) { st.sort = e.target.value; store.set('box.filter', st); draw(); } },
     h('option', { value: 'added' }, 'Recently added'), h('option', { value: 'rarity' }, 'Rarity'), h('option', { value: 'name' }, 'Name A–Z'));
@@ -231,7 +244,7 @@ export async function boxView() {
       if (f.size > 8 * 1024 * 1024) throw new Error('that file is far too large to be a box export');
       const d = cleanBoxFile(JSON.parse(await f.text()), units, vcs);
       const cur = readBox();
-      const merged = { ...cur, units: { ...cur.units, ...d.units }, vcs: { ...cur.vcs, ...d.vcs }, added: { ...cur.added, ...d.added } };
+      const merged = { ...cur, units: { ...cur.units, ...d.units }, vcs: { ...cur.vcs, ...d.vcs }, added: { ...cur.added, ...d.added }, reserve: { ...cur.reserve, ...d.reserve } };
       writeBox(merged); toast(`Imported ${Object.keys(d.units).length} units and ${Object.keys(d.vcs).length} vision cards`); draw();
     } catch (e) { toast(`Could not import: ${e.message}`); }
     file.value = '';

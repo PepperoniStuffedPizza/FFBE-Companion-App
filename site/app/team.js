@@ -4,9 +4,11 @@
 // Data: data/team-units.json, data/team/<id>.json, data/team-events.json, data/team-events/<key>.json
 // (tools/<game>-team.mjs). Words, roles and goals come from game.json "team"; nothing here reads skill text.
 // The address carries the whole team (u=, fr=, ev=, d=, goal=, pool=), so a link reopens it.
+// Two filters narrow who can be picked: units marked as reserves in My Box (nr=0 lets them back in), and, when
+// building for an event, units that were not out yet on its start date on its server (od=0 turns that off).
 import { G, load, rows, h, img, fmt, store, toast, search } from './core.js';
 import { section, why, pill, jumpBar } from './views.js';
-import { readBox, bestForm } from './box.js';
+import { readBox, bestForm, setReserve } from './box.js';
 import { unitIndex, unitBase } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
@@ -216,6 +218,8 @@ export async function teamView() {
     goal: T.goals.some(g => g.id === pick('goal')) ? pick('goal') : T.goals[0].id,
     pool: pick('pool') === 'all' ? 'all' : 'box',
     fillFriend: pick('ff') !== '0',
+    noRes: pick('nr') !== '0', // leave out units marked as reserves
+    byDate: pick('od') !== '0', // with an event: only units out by its start date
   };
   for (const m of st.slots) if (m) m.owned = !!box.units[m.id];
   // parties from an imported game save (Campaign page): each member at the form and EX level it has in the game
@@ -238,7 +242,7 @@ export async function teamView() {
   let EV = null; // the chosen event's file
   const save = () => {
     const enc = m => (m ? `${m.id}~${m.tier}${m.pin ? '~1' : ''}` : '');
-    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0' };
+    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0' };
     const q = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null));
     history.replaceState(null, '', `#/team${q.toString() ? `?${q}` : ''}`);
     store.set(scoped('team.last'), o);
@@ -251,6 +255,39 @@ export async function teamView() {
   }).filter(Boolean);
   let allPoolC = null;
   const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).map(id => member(D, id)).filter(Boolean));
+
+  /* ---------- who may be picked: reserves, and units out by the event's date ---------- */
+  const reserves = () => new Set(Object.keys(readBox().reserve || {}));
+  const evRow = () => (EV ? (evIdx || []).find(r => r.id === EV.key) : null);
+  // the date limit: the chosen event's start, on its server (null when off or no event)
+  const cutoff = () => { const r = st.byDate ? evRow() : null; return r?.start ? { date: String(r.start).slice(0, 10), jp: r.server === 'JP' } : null; };
+  const releaseOf = (u, jp) => String((jp ? u.releasedJp || u.released : u.released) || '').slice(0, 10);
+  // out by the cutoff? A unit with no recorded date at all counts as out (mostly story and reward units);
+  // one dated only in Japan was not out yet for a Global event.
+  // Forms came later than many units: on Global, 7★ from 29 Mar 2018 and Neo Vision from 20 Aug 2020 (the dates
+  // tools/ffbe-team.mjs uses for the era of a form). Japan had them earlier, on dates the data does not hold.
+  const FORM_GL = { '7': '2018-03-29', NV: '2020-08-20' };
+  const formOut = (t, cut) => !cut || cut.jp || !(FORM_GL[String(t).startsWith('NV') ? 'NV' : t] > cut.date);
+  // A Neo Vision entry carries the date its original unit came out (NV Jake: 2017), so it also waits for Neo Vision.
+  // A unit with no recorded date counts as out (mostly story and reward units).
+  const unitOut = (m, cut) => !cut || ((m.u.rarity !== 'NV' || formOut('NV', cut))
+    && (!m.u.released && !m.u.releasedJp ? true : !!releaseOf(m.u, cut.jp) && releaseOf(m.u, cut.jp) <= cut.date));
+  const tiersOf = id => [...new Set(D.profiles(id).flatMap(p => p.tiers))];
+  // some old units only have their NV form in the data: if none of its forms was out yet, the unit still counts
+  const outBy = (m, cut = cutoff()) => unitOut(m, cut) && (formOut(m.tier, cut) || !tiersOf(m.id).some(t => formOut(t, cut)));
+  // the unit as it could be held by the cutoff: its best form out by then (null if the unit was not out)
+  const dated = (m, cut = cutoff()) => {
+    if (!unitOut(m, cut)) return null;
+    if (formOut(m.tier, cut)) return m;
+    const all = tiersOf(m.id), t = all.filter(x => formOut(x, cut)).pop() || all[0];
+    if (t === m.tier) return m;
+    const { id, u, p, name, key, pow, tier, ...o } = m;
+    return member(D, m.id, t, o);
+  };
+  const isRes = (m, res = reserves()) => !m.friend && res.has(m.id);
+  // a friend's unit is never one of your reserves; units come back at the best form out by the cutoff
+  const narrow = (pool, friend = false, res = reserves(), cut = cutoff()) => pool.filter(m => friend || !st.noRes || !res.has(m.id)).map(m => dated(m, cut)).filter(Boolean);
+  const leftOutWhy = () => [st.noRes && reserves().size ? 'your reserves' : null, cutoff() ? `units not out by ${fmt.date(cutoff().date, true)}` : null].filter(Boolean);
 
   const needsNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.needs || [] : T.goals.find(g => g.id === st.goal).needs);
   const party = () => [...st.slots.filter(Boolean), ...(st.friend ? [st.friend] : [])];
@@ -270,6 +307,7 @@ export async function teamView() {
     EV = st.ev ? await load(`data/team-events/${st.ev}.json`) : null;
     if (st.ev && !EV) { st.ev = null; toast('That event has no boss data.'); }
     if (EV && (st.d == null || !EV.groups[st.d])) st.d = Math.max(0, EV.groups.length - 1);
+    if (EV) await evIndex(); // its start date and server, for the date filter
   }
 
   function draw() {
@@ -318,7 +356,8 @@ export async function teamView() {
       h('span.tslot-n', label), m.pin ? h('span.tslot-pin', { title: 'Kept by auto-pick' }, 'Kept') : null,
       h('span.tslot-stage', h('span.tslot-glow', { 'aria-hidden': 'true' }), unitBase(), pic),
       h('span.tslot-name', m.name),
-      h('span.tslot-form', tierLabel(m.tier), !isF && !m.owned ? h('span.notmine', ' · not in box') : null),
+      h('span.tslot-form', tierLabel(m.tier), !isF && !m.owned ? h('span.notmine', ' · not in box') : null,
+        !isF && m.owned && isRes(m) ? h('span.notmine', ' · reserve') : null, !outBy(m) ? h('span.notmine', ' · not out yet') : null),
       h('span.tslot-types', types.map(typePill)));
   }
   function drawFloor() {
@@ -342,6 +381,12 @@ export async function teamView() {
         } }, 'Clear'), bases),
       h('div.fgroup', { role: 'group', 'aria-label': 'Build for' }, h('span.fg-l', EV ? 'Building for an event' : 'Build for'), EV ? h('p.small.dim', 'Pick a goal to leave the event.') : null, goalChips),
       h('div.fgroup', { role: 'group', 'aria-label': 'Auto-pick from' }, h('span.fg-l', 'Auto-pick from'), poolChips, ff),
+      h('div.fgroup', { role: 'group', 'aria-label': 'Leave out' }, h('span.fg-l', 'Leave out'),
+        h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.noRes || null, onchange(e) { st.noRes = e.target.checked; draw(); } }),
+          h('span', `Units in my reserves (${fmt.num(reserves().size)})`)),
+        EV ? h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.byDate || null, onchange(e) { st.byDate = e.target.checked; draw(); } }),
+          h('span', evRow()?.start ? `Units not out by the event (${fmt.date(evRow().start, true)}, ${evRow().server === 'JP' ? 'Japan' : 'Global'})` : 'Units not out by the event')) : null,
+        reserves().size ? null : h('p.small.dim', 'Mark reserves in My Box (tap a unit) or here (tap a slot).')),
       saveParties.length ? h('div.fgroup', { role: 'group', 'aria-label': 'Your parties in the game' }, h('span.fg-l', 'Your parties in the game'),
         h('div.fg-chips', acct.parties.map((p, i) => (p.members.some(m => m?.uid) ? h('button.chip', { type: 'button', 'aria-pressed': String(isSaveParty(i)), title: p.active ? 'The party in use when the save was made' : null, onclick() {
           const keep = st.slots.slice();
@@ -351,11 +396,14 @@ export async function teamView() {
       h('p.fine', 'Auto-pick keeps any unit you marked ', h('b', 'Keep'), ' (tap a slot) and fills the rest. ', st.pool === 'all' ? 'Every unit: a plan for units you do not own yet.' : 'Your box: each unit at its best copy.'));
   }
   function runAuto() {
-    const pool = st.pool === 'all' ? allPool() : boxPool();
-    if (!pool.length) { toast('Your box is empty: add units in My Box, or auto-pick from Every unit.'); return; }
+    const full = st.pool === 'all' ? allPool() : boxPool();
+    if (!full.length) { toast('Your box is empty: add units in My Box, or auto-pick from Every unit.'); return; }
+    const res = reserves(), cut = cutoff();
+    const pool = narrow(full, false, res, cut);
+    if (!pool.length) { toast(`Every unit to pick from is left out (${leftOutWhy().join(' and ')}). Turn a Leave out switch off.`); return; }
     const needs = needsNow(), c = ctxOf(needs, EV);
     const before = { slots: st.slots.slice(), friend: st.friend };
-    const r = autoPick(st.slots, st.friend, pool, allPool(), needs, c, st.fillFriend);
+    const r = autoPick(st.slots, st.friend, pool, narrow(allPool(), true, res, cut), needs, c, st.fillFriend);
     st.slots = r.team.map(m => (m ? { ...m, owned: !!readBox().units[m.id] } : null));
     st.friend = r.friend;
     draw();
@@ -390,7 +438,11 @@ export async function teamView() {
         h('div.tsheet-acts',
           h('button.btn.sm', { type: 'button', onclick() { dlg.close(); openPicker(i); } }, 'Change'),
           h('button.btn.sm.ghost', { type: 'button', 'aria-pressed': String(!!m.pin), onclick() { m.pin = !m.pin; dlg.close(); draw(); } }, m.pin ? 'Kept: let auto-pick change it' : 'Keep for auto-pick'),
-          h('button.btn.sm.ghost', { type: 'button', onclick() { setM(null); dlg.close(); draw(); } }, 'Remove')),
+          h('button.btn.sm.ghost', { type: 'button', onclick() { setM(null); dlg.close(); draw(); } }, 'Remove'),
+          !isF && copies.length ? h('button.btn.sm.ghost', { type: 'button', 'aria-pressed': String(isRes(m)), onclick() {
+            const on = !isRes(m); setReserve(m.id, on); dlg.close(); draw();
+            toast(on ? `${m.name} is in your reserves${st.noRes ? ': auto-pick and the picker leave it out' : ''}` : `${m.name} is out of your reserves`);
+          } }, isRes(m) ? 'In reserves: take it out' : 'Move to reserves') : null),
         h('a.linkbtn', { href: `#/unit/${m.id}`, onclick() { dlg.close(); } }, 'Open unit page')));
     dlg.addEventListener('close', () => dlg.remove());
     dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
@@ -432,6 +484,9 @@ export async function teamView() {
     };
     const drawList = () => {
       let pool = tab === 'box' ? boxPool() : allPool();
+      const res = reserves(), cut = cutoff(), n0 = pool.length;
+      pool = narrow(pool, isF, res, cut);
+      const gone = n0 - pool.length;
       if (type) pool = pool.filter(m => typesOf(m.p, 3).includes(type));
       const base = score(others(), needs, c);
       const taken = new Set(others().filter(m => !m.friend).map(m => m.key));
@@ -442,7 +497,8 @@ export async function teamView() {
       } else {
         list = pool.map(m => [m, score([...others(), isF ? { ...m, friend: true } : m], needs, c) - base]).sort((a, b) => b[1] - a[1] || b[0].pow - a[0].pow).map(([m]) => m);
       }
-      countEl.textContent = list.length ? `${fmt.num(list.length)} units${q.trim() ? '' : ', best fit for this party first'}` : '';
+      countEl.textContent = (list.length ? `${fmt.num(list.length)} units${q.trim() ? '' : ', best fit for this party first'}` : '')
+        + (gone ? `${list.length ? ' · ' : ''}${fmt.num(gone)} left out (${[!isF && st.noRes && res.size ? 'reserves' : null, cut ? `not out by ${fmt.date(cut.date, true)}` : null].filter(Boolean).join(', ')})` : '');
       put(listEl, ...(list.length ? list.slice(0, shown).map(m => {
         const dup = !isF && taken.has(m.key);
         const gain = score([...others(), isF ? { ...m, friend: true } : m], needs, c) - base;
@@ -453,6 +509,7 @@ export async function teamView() {
         } },
         img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }),
         h('span.tp-t', h('b', m.name), h('span.dim', ` ${tierLabel(m.tier)}`), readBox().units[m.id] && tab === 'all' ? h('span.tp-mine', 'In box') : null,
+          !isF && res.has(m.id) ? h('span.tp-res', 'Reserve') : null,
           h('span.tp-types', typesOf(m.p, 3).map(typePill), dup ? h('span.dim.small', ' Already in the party') : null)),
         h('span.tp-gain', { title: 'How much this unit adds to the fit' }, gain > 0.05 ? `+${Math.round((gain / Math.max(1, maxOf(needs))) * 100)}%` : '')));
       }) : [h('li.dim', tab === 'box' ? 'No unit in your box matches. Try Every unit, or add units in My Box.' : 'No unit matches.')]),
@@ -567,8 +624,9 @@ export async function teamView() {
       h('p.fine', 'Many units do two jobs: a tank that mitigates or a healer that buffs frees a slot for more damage.'));
   }
   function recUnits(needs, c) {
-    const all = allPool();
-    const own = new Set(Object.keys(readBox().units));
+    const cut = cutoff(), res = st.noRes ? reserves() : new Set();
+    const all = narrow(allPool(), true, new Set(), cut);
+    const own = new Set(Object.keys(readBox().units).filter(id => !res.has(id)));
     const groups = [];
     const weighed = t => needs.filter(n => n.k === 'fam' && fam(n.fam).type === t);
     for (const t of TYPES) {
@@ -587,7 +645,7 @@ export async function teamView() {
         h('div.trec-row', top.slice(0, 8).map(([m]) => recTile(m, own.has(m.id)))),
         mine.length ? h('p.small', h('span.dim', 'Best in your box: '), mine.map(([m]) => m.name).join(', ')) : h('p.small.dim', 'None of these in your box yet.')));
     }
-    return h('div.trecs', groups, h('p.fine', 'Ranked from every unit in the game at its top form. Units in your box are marked.'));
+    return h('div.trecs', groups, h('p.fine', `Ranked from every unit in the game${cut ? ` out by ${fmt.date(cut.date, true)}` : ''} at its top form. Units in your box are marked${res.size ? '; your reserves are not counted as yours' : ''}.`));
   }
   function recTile(m, mine) {
     return h('a.trec-u', { href: `#/unit/${m.id}`, title: `${m.name} ${tierLabel(m.tier)}` }, img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('span.trec-n', m.name), mine ? h('span.tp-mine', 'In box') : null);
@@ -669,6 +727,10 @@ export async function teamView() {
       if (n.k === 'avoid' && r.by.length) out.push(`${r.by.map(m => m.name).join(', ')} only hit${r.by.length > 1 ? '' : 's'} with elements this boss resists.`);
       if (n.k === 'fam' && n.ails && !n.ails.every(a => ms.some(m => m.p.ails.includes(a)))) out.push(`Nothing cures or blocks ${n.ails.filter(a => !ms.some(m => m.p.ails.includes(a))).join(', ')}.`);
     }
+    const cut = cutoff(), late = ms.filter(m => !outBy(m, cut));
+    if (late.length) out.push(`${late.map(m => (unitOut(m, cut) ? `${m.name}'s ${tierLabel(m.tier)} form` : m.name)).join(', ')} came out after this event started (${fmt.date(cut.date, true)}).`);
+    const inRes = st.noRes ? st.slots.filter(m => m && m.owned && isRes(m)) : [];
+    if (inRes.length) out.push(`${inRes.map(m => m.name).join(', ')} ${inRes.length > 1 ? 'are' : 'is'} in your reserves.`);
     const names = st.slots.filter(Boolean).map(m => m.key);
     if (new Set(names).size < names.length) out.push('The same unit is in two slots: the game allows one of each.');
     put(weakEl, out.length ? h('ul.tweak', [...new Set(out)].map(t => h('li', h('span.tweak-m', { 'aria-hidden': 'true' }, '!'), t))) : h('p', 'No clear weak spot for this party.'));

@@ -1087,6 +1087,9 @@ dialog.tpicker { width: min(640px, calc(100vw - 16px)); }
 .tp-t { display: grid; gap: 2px; min-width: 0; }
 .tp-t b { font: 700 14px/1.2 var(--f-ui); }
 .tp-t .tp-mine { justify-self: start; }
+.tp-res, .bt-res { display: inline-block; justify-self: start; padding: 0 5px; border-radius: 3px; font: 700 10px/1.5 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--text); background: var(--steel-2); }
+.bt-res { justify-self: center; }
+.copy-res { padding-top: 8px; }
 .tp-gain { font: 800 13px var(--f-ui); color: var(--t-green); }
 .tsheet-brings { margin: 10px 0; }
 .tbr { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
