@@ -46,8 +46,11 @@ android {
 }
 
 // copy site/ into the APK as assets/www (the service worker is left out: the app has every file already)
+// FFBE_APK_LITE=1 also leaves out the tap-to-attack animations (~170 MB): a smaller APK where tapping a unit does nothing
+def lite = System.getenv('FFBE_APK_LITE') == '1'
 def copySite = tasks.register('copySite', Sync) {
-    from(siteDir) { exclude 'sw.js' }
+    from(siteDir) { exclude 'sw.js'; if (lite) { exclude 'games/*/assets/units/atk/**', 'games/*/data/unit-atk.json' } }
+    inputs.property('lite', lite)
     into layout.buildDirectory.dir('site-assets/www')
 }
 preBuild.dependsOn copySite
