@@ -6,6 +6,9 @@
 //   node tools/release.mjs              show the current version and build
 //   node tools/release.mjs patch        1.0.0 -> 1.0.1, build +1   (also: minor, major, or an exact 1.2.3)
 //   node tools/release.mjs build        same version, build +1 (a rebuild)
+// What changed goes in site/changelog.json first ({ version, date, changes: [...] }, newest at the top): the release
+// notes on GitHub are built from it (release.yml), the Android update prompt reads them, and the app shows them once
+// after updating. The script stops if the new version has no entry there.
 // It also renames the service worker cache (sw.js VERSION = b<build>) so installed apps drop the old copy.
 // Then commit, and push the tag it prints (git tag v1.0.1 && git push origin v1.0.1): GitHub builds the release.
 import fs from 'node:fs';
@@ -27,6 +30,11 @@ else if (arg === 'build') version = cur.version;
 else if (/^\d+\.\d+\.\d+$/.test(arg)) version = arg;
 else { console.error('usage: node tools/release.mjs [patch|minor|major|build|<x.y.z>]'); process.exit(1); }
 
+const log = JSON.parse(fs.readFileSync(path.join(ROOT, 'site', 'changelog.json'), 'utf8'));
+if (!log.find(x => x.version === version)?.changes?.length) {
+  console.error(`site/changelog.json has no changes for v${version}: add { "version": "${version}", "date": "...", "changes": ["..."] } at the top first.`);
+  process.exit(1);
+}
 const next = { version, build: cur.build + 1, date: new Date().toISOString().slice(0, 10) };
 fs.writeFileSync(FILE, JSON.stringify(next) + '\n');
 const sw = fs.readFileSync(SW, 'utf8').replace(/const VERSION = '[^']*';/, `const VERSION = 'b${next.build}';`);

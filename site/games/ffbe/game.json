@@ -361,7 +361,8 @@
     },
     {
       "route": "events",
-      "label": "Events"
+      "label": "Events",
+      "icon": "assets/img/nav-events.webp"
     },
     {
       "route": "shops",
@@ -370,7 +371,8 @@
     },
     {
       "route": "expeditions",
-      "label": "Expeditions"
+      "label": "Expeditions",
+      "icon": "assets/img/nav-expeditions.webp"
     },
     {
       "route": "box",

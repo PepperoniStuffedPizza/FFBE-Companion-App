@@ -1,7 +1,7 @@
 // units.js: every unit (Global + Japan) and the summon banner history.
 // Data: data/units.json + data/units/<id>.json, data/summons-index.json + data/summons/<key>.json
 // (built by tools/ffbe-units.mjs). Hand-written pages (data/curated-units/, data/banners.json) take over when present.
-import { G, load, rows, h, img, rich, fmt, odds, store, edgeFade } from './core.js';
+import { G, load, rows, h, img, rich, fmt, odds, store, edgeFade, asset } from './core.js';
 import * as V from './views.js';
 import { section, why, pill, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, notFound, remember, oddsCalc, statsBlock, filterPanel } from './views.js';
 import { itemIcon } from './items.js';
@@ -68,8 +68,47 @@ export function animatedSprite(anim, still, name, o = {}) {
     return (made[key] = el);
   };
   // what each combination falls back to when a form lacks that file
-  const show = () => pick(moving, pose) || pick(moving, pose === 'idle' ? 'battle' : 'idle') || pick(false, pose) || still;
-  const fig = h('span.anim-fig', show());
+  const show = () => { stopAttack(); return pick(moving, pose) || pick(moving, pose === 'idle' ? 'battle' : 'idle') || pick(false, pose) || still; };
+  const fig = h('span.anim-fig');
+
+  /* Tap to attack: while animated, tapping the unit plays its basic attack once (unit_atk_cgs, tools/ffbe-attack.py),
+     laid exactly over the figure it replaces, then returns to the idle or battle animation. One attack at a time:
+     taps during an attack, and for a short moment after it, are ignored. */
+  const fid = ((o.idle || anim || '').match(/(\w+)\.webp$/) || [])[1];
+  let busy = false, timer = 0, playing = null, url = '';
+  function stopAttack() {
+    clearTimeout(timer);
+    playing?.remove(); playing = null;
+    if (url) { URL.revokeObjectURL(url); url = ''; }
+    fig.querySelector('img.sprite.anim.hid')?.classList.remove('hid');
+    busy = false; fig.classList.remove('attacking');
+  }
+  async function attack() {
+    if (busy || !moving || !fid) return;
+    const cur = fig.querySelector('img.sprite.anim');
+    if (!cur?.naturalWidth) return;
+    busy = true; fig.classList.add('attacking');
+    try {
+      const m = (await load('data/unit-atk.json'))?.[fid];
+      const dx = cur.src.includes('/idle/') ? m?.[1] : m?.[3], dy = cur.src.includes('/idle/') ? m?.[2] : m?.[4];
+      if (!m || dx == null) throw 0;
+      // a fresh blob address each time, so the animation always starts from its first frame
+      const blob = await (await fetch(asset('assets/units/atk/' + fid + '.webp'))).blob();
+      if (!busy) return; // a switch was pressed meanwhile
+      url = URL.createObjectURL(blob);
+      const a = new Image();
+      a.className = 'sprite anim atk-play'; a.alt = ''; a.src = url;
+      await a.decode();
+      if (!busy || !cur.isConnected) throw 0;
+      const scale = cur.getBoundingClientRect().width / cur.naturalWidth;
+      Object.assign(a.style, { left: cur.offsetLeft + dx * scale + 'px', top: cur.offsetTop + dy * scale + 'px', width: a.naturalWidth * scale + 'px' });
+      fig.append(a); playing = a;
+      cur.classList.add('hid');
+      timer = setTimeout(() => { stopAttack(); busy = true; timer = setTimeout(() => { busy = false; }, 150); }, m[0] + 40);
+    } catch { stopAttack(); }
+  }
+  fig.addEventListener('click', attack);
+  fig.replaceChildren(show());
   const slot = h('span.anim-slot', o.under || null, fig);
   const has = { anim: !!(anim || o.idle), battle: !!(anim || o.battle) };
   const group = (label, opts, cur, set) => h('span.anim-seg', { role: 'group', 'aria-label': label },
@@ -77,9 +116,11 @@ export function animatedSprite(anim, still, name, o = {}) {
       set(v); fig.replaceChildren(show());
       this.parentNode.querySelectorAll('.anim-tg').forEach(b => b.setAttribute('aria-pressed', String(b === this)));
     } }, text)));
-  const motion = has.anim ? group('Motion', [[true, 'Animated'], [false, 'Still']], () => moving, v => { moving = v; store.set('anim.on', v); }) : null;
+  const motion = has.anim ? group('Motion', [[true, 'Animated'], [false, 'Still']], () => moving, v => { moving = v; store.set('anim.on', v); fig.closest('.anim-wrap')?.setAttribute('data-moving', String(!!v)); }) : null;
   const poseSw = has.battle ? group('Pose', [['idle', 'Idle'], ['battle', 'Battle']], () => pose, v => { pose = v; store.set('anim.pose', v); }) : null;
-  return h('span.anim-wrap', slot, h('span.anim-btns', motion, poseSw, o.extra || null));
+  const wrap = h('span.anim-wrap', { 'data-moving': String(!!moving) }, slot, h('span.anim-btns', motion, poseSw, o.extra || null), h('span.atk-hint.dim.small', 'Tap the unit to attack'));
+  if (fid && has.anim) load('data/unit-atk.json').then(m => { if (m?.[fid]) { wrap.classList.add('can-attack'); fig.title = 'Tap to attack'; } });
+  return wrap;
 }
 
 /* sprite images carry transparent rows under the feet (an animation's box covers every frame), so on a base

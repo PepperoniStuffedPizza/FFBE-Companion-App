@@ -270,7 +270,7 @@ export async function homeView() {
     nEs ? toolCard('#/espers', 'Espers', `${fmt.num(nEs)} espers`, 'Stats per rank, evocations, the full skill board and where to fight each one.', navIcon('espers')) : null,
     toolCard('#/expeditions', 'Expeditions', 'Ranks D to S', 'Every expedition: cost, time, party size, reward and the units or items that raise its bonus.', navIcon('expeditions')),
     toolCard('#/box', off ? 'My Box · Offline' : 'My Box', boxN ? `${fmt.num(boxN)} units in your box` : 'Track what you own', off ? 'Your Exvius Offline units, filled from your save or by hand. Kept apart from the Official box.' : 'List the units you have, each copy at its own rarity: 3★ to 7★, NV, NV+ and EX levels.', navIcon('box')),
-    toolCard('#/events', 'Events', off ? `${fmt.num(m?.counts?.events || 0)} events, always open` : `${fmt.num(nEvents)} events, Global + Japan`, off ? 'Every event in the offline app\'s Vortex, grouped like its filter, linked to rewards and shops.' : 'Event banners with every reward, shop item, drop and published rate, linked to the items.', null),
+    toolCard('#/events', 'Events', off ? `${fmt.num(m?.counts?.events || 0)} events, always open` : `${fmt.num(nEvents)} events, Global + Japan`, off ? 'Every event in the offline app\'s Vortex, grouped like its filter, linked to rewards and shops.' : 'Event banners with every reward, shop item, drop and published rate, linked to the items.', navIcon('events')),
     toolCard('#/shops', 'Shops', `${fmt.num(nShops)} exchange shops`, 'Every exchange shop by currency: full stock, prices, and the event it belonged to.', navIcon('shops')),
     toolCard('#/about', 'About', 'Sources and method', 'Sources, how the data was gathered, and how to reuse this for another game.', null));
 
@@ -315,6 +315,9 @@ export function searchBox(where, value = '') {
     if (e.key === 'Escape') { list.hidden = true; }
   });
   input.addEventListener('blur', () => setTimeout(() => (list.hidden = true), 150));
+  // a narrow box (the header on a phone in portrait) says just "Search", so the word is never cut off
+  const LONG = input.placeholder;
+  new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w) input.placeholder = w < 230 ? 'Search' : LONG; }).observe(input);
   return h('div.search', { 'data-where': where }, input, list);
 }
 

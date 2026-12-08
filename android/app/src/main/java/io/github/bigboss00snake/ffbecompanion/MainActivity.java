@@ -9,7 +9,9 @@ import android.os.Bundle;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.provider.MediaStore;
+import android.app.AlertDialog;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -23,6 +25,7 @@ import androidx.webkit.WebViewAssetLoader;
 import java.io.ByteArrayInputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+
 
 /**
  * The whole companion runs from the APK's assets/www folder. WebViewAssetLoader serves it at
@@ -131,6 +134,21 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
+
+            // a plain alert() or confirm() gets the app's dialog too, never the WebView's "The page at ... says"
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                dialog().setTitle("FFBE Companion").setMessage(message).setPositiveButton("OK", (d, w) -> result.confirm())
+                        .setOnCancelListener(d -> result.confirm()).show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                dialog().setTitle("FFBE Companion").setMessage(message).setPositiveButton("OK", (d, w) -> result.confirm())
+                        .setNegativeButton("Cancel", (d, w) -> result.cancel()).setOnCancelListener(d -> result.cancel()).show();
+                return true;
+            }
         });
 
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
@@ -145,6 +163,9 @@ public class MainActivity extends Activity {
             updates.checkOnLaunch();
         }
     }
+
+    /** Every dialog in the app, the update prompt included, uses the phone's own dialog style. */
+    AlertDialog.Builder dialog() { return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert); }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
@@ -164,8 +185,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        // the page closes an open pop-up or menu first (window.appBack in core.js); only then does Back leave the page
+        web.evaluateJavascript("(window.appBack && window.appBack()) === true", handled -> {
+            if ("true".equals(handled)) return;
+            if (web.canGoBack()) web.goBack();
+            else finish();
+        });
     }
 
     /** window.AndroidBridge: My Box export, and the Account page's update card. Every method answers only the app's own pages. */
@@ -186,6 +211,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void installUpdate() { if (ours()) runOnUiThread(() -> updates.install()); }
+
+        /** The launch "Update available" prompt, handed to the page once; the page draws it as the app's own pop-up. */
+        @JavascriptInterface
+        public String takePrompt() { return ours() ? updates.takePrompt() : ""; }
+
+        /** "Skip this version" in that prompt. */
+        @JavascriptInterface
+        public void skipUpdate() { if (ours()) updates.skip(); }
 
         @JavascriptInterface
         public String saveFile(String name, String text) {

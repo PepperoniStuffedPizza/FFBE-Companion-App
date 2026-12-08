@@ -101,20 +101,26 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk "dist/ffbe-companion-${{ steps.v.outputs.name }}.apk"
           rm -f "$RUNNER_TEMP/release.keystore"
 
+      # The notes are this version's bullets from site/changelog.json (the same list the app shows after updating,
+      # and the Android update prompt reads from these notes), then the "Which file do I need?" table.
       - name: Checksums and notes
         run: |
           cd dist && sha256sum * > SHA256SUMS.txt && cd ..
+          jq -r --arg v "${{ steps.v.outputs.version }}" '.[] | select(.version == $v) | .changes[] | "- " + .' site/changelog.json > "$RUNNER_TEMP/changes.md"
+          if [ ! -s "$RUNNER_TEMP/changes.md" ]; then echo "::error::site/changelog.json has no changes for v${{ steps.v.outputs.version }}"; exit 1; fi
           sed -e "s|{{VERSION}}|${{ steps.v.outputs.version }}|g" -e "s|{{BUILD}}|${{ steps.v.outputs.build }}|g" \
               -e "s|{{IMAGE}}|${{ steps.v.outputs.image }}|g" -e "s|{{NAME}}|${{ steps.v.outputs.name }}|g" \
               -e "s|{{PAGES}}|https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/|g" \
-              .github/release-notes.md | sed "s|https://\([A-Za-z0-9-]*\)\.github\.io|https://\L\1.github.io|" > dist/notes.md
+              .github/release-notes.md | sed "s|https://\([A-Za-z0-9-]*\)\.github\.io|https://\L\1.github.io|" \
+            | sed -e "/{{CHANGES}}/{r $RUNNER_TEMP/changes.md" -e "d}" > dist/notes.md
+          cat dist/notes.md
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.v.outputs.tag }}
           name: FFBE Companion v${{ steps.v.outputs.version }}
           body_path: dist/notes.md
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             dist/*.apk
             dist/*.zip

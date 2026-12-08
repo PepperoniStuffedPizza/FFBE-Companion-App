@@ -10,7 +10,7 @@
 // account = { v: 1, source, exportedAt, importedAt, profile: { name, rank, gil, lapis }, units: [{ uid, f, ex }],
 //   unknownUnits: [{ id, n }], vcs: { id: n }, espers: [{ id, rank, level }], parties: [{ name, active, members }],
 //   cleared: { m: [mission ids], c: { mission id: [challenge numbers] } }, counters: { KEY: n }, trophies }
-import { G, load, rows, h, img, fmt, store, toast, asset, appVersion } from './core.js';
+import { G, load, rows, h, img, fmt, store, toast, asset, appVersion, changelog, ask, choose } from './core.js';
 import { section, why, quick, jumpBar, pill } from './views.js';
 import { fillFromSave, clearSaveCopies, formLabel } from './box.js';
 import { unitIndex } from './units.js';
@@ -589,10 +589,13 @@ function savePanel(acc, redraw) {
       acc.parties?.some(p => p.members.some(m => m && !m.fid)) ? h('p.ab-t', h('b', 'Tip: '), 'import your save again to show every party member at its exact form (NV, NV+ and so on) and to place units this companion has since learned to read.') : null,
       unk.length ? h('p.dim.small', fmt.num(unk.reduce((n, x) => n + x.n, 0)) + ' copies are of forms this companion\'s data does not have, so they are not in the box: ' + unk.map(x => x.id).join(', ') + '.') : null,
       h('details.cp-reimp', h('summary.btn.sm', 'Import a newer save'), importPanel(() => redraw())),
-      h('p.cp-forget',
-        h('button.linkbtn', { type: 'button', onclick() { if (confirm('Forget this save? Your account is removed from this browser. My Box keeps its units.')) { forgetSave(false); redraw(); } } }, 'Forget this save'),
-        h('span.dim', ' · '),
-        h('button.linkbtn', { type: 'button', onclick() { if (confirm('Forget this save and take its units and vision cards out of My Box? Units you added by hand stay.')) { forgetSave(true); redraw(); } } }, 'Forget it and empty its units from My Box')));
+      h('div.cp-forget',
+        h('button.btn.sm', { type: 'button', async onclick() {
+          if (await ask({ title: 'Forget this save?', text: 'Your account (profile, parties and progress) is removed from this app. The units and vision cards it added stay in My Box.', yes: 'Forget save', no: 'Cancel' })) { forgetSave(false); redraw(); }
+        } }, 'Forget this save'),
+        h('button.btn.sm', { type: 'button', async onclick() {
+          if (await ask({ title: 'Forget save and remove its units?', text: 'Your account is removed from this app, and the units and vision cards this save added are taken out of My Box. Units you added by hand stay.', yes: 'Forget and remove', no: 'Cancel' })) { forgetSave(true); redraw(); }
+        } }, 'Forget save and remove its units')));
   }
   return [saveSec, section('c-update', 'Updates', 'gold', updatesPanel())];
 }
@@ -602,9 +605,20 @@ function savePanel(acc, redraw) {
 function updatesPanel() {
   const B = window.AndroidBridge;
   const ver = h('p.ab-t');
-  appVersion().then(v => { ver.textContent = v ? 'This copy is version ' + v.version + '.' : ''; });
-  if (!B?.checkUpdate) return h('div.cp-upd', ver, h('p.ab-t', 'On the website, new versions arrive by themselves: reopen the page to get the latest. The Android app checks for updates here and when it opens.'));
+  const mine = h('div.cp-upd-log');
+  appVersion().then(async v => {
+    ver.textContent = v ? 'This copy is version ' + v.version + '.' : '';
+    const log = await changelog();
+    const at = log.findIndex(x => x.version === v?.version);
+    const cur = log[at], older = at >= 0 ? log.slice(at + 1) : [];
+    put(mine,
+      cur ? [h('p.cp-upd-h', 'What\'s new in v' + cur.version), notesList(cur.changes)] : null,
+      older.length ? h('details.cp-upd-old', h('summary', 'Earlier versions'),
+        older.map(x => [h('p.cp-upd-h', 'v' + x.version, x.date ? h('span.dim', ' · ' + fmt.date(x.date)) : null), notesList(x.changes)])) : null);
+  });
+  if (!B?.checkUpdate) return h('div.cp-upd', ver, h('p.ab-t', 'On the website, new versions arrive by themselves: reopen the page to get the latest. The Android app checks for updates here and when it opens.'), mine);
   const status = h('p.cp-upd-st', { role: 'status' });
+  const coming = h('div.cp-upd-new');
   const buttons = h('div.cp-upd-b');
   const btn = (label, fn, cls = 'btn.sm') => h('button.' + cls, { type: 'button', onclick: fn }, label);
   const render = d => {
@@ -623,18 +637,74 @@ function updatesPanel() {
       error: d?.message || 'Could not reach GitHub. Check your connection and try again.',
     };
     status.textContent = words[st] || words.idle;
+    // the newer version's bullet points, read from its GitHub release notes by the app
+    const notes = Array.isArray(d?.notes) ? d.notes.filter(x => typeof x === 'string' && x.trim()).slice(0, 20) : [];
+    const waiting = latest && ['available', 'later', 'permission', 'downloading', 'verifying', 'installing'].includes(st);
+    put(coming, waiting && notes.length ? [h('p.cp-upd-h', 'What\'s new in ' + latest), notesList(notes)] : null);
     const check = btn('Check for updates', () => { render({ state: 'checking' }); B.checkUpdate(); }, 'btn.sm');
-    if (st === 'available' || st === 'later' || st === 'permission') put(buttons, btn('Install update', () => B.installUpdate(), 'btn.sm.gold'), st === 'available' ? btn('Later', () => render({ ...d, state: 'later' }), 'btn.sm.ghost') : null);
+    // Install and Later are the same button, side by side: Later only folds the offer away until you tap Install
+    if (st === 'available' || st === 'later' || st === 'permission') put(buttons, btn('Install update', () => B.installUpdate(), 'btn.sm.gold'), st === 'available' ? btn('Later', () => render({ ...d, state: 'later' }), 'btn.sm.gold') : null);
     else if (st === 'checking' || st === 'downloading' || st === 'verifying' || st === 'installing') put(buttons);
     else put(buttons, check);
   };
-  const box = h('div.cp-upd', ver, status, buttons);
+  const box = h('div.cp-upd', ver, status, coming, buttons, mine);
   const onEvent = e => { if (!box.isConnected) { removeEventListener('app-update', onEvent); return; } render(e.detail); };
   addEventListener('app-update', onEvent);
   render(B.lastUpdateState ? (() => { try { return JSON.parse(B.lastUpdateState()); } catch { return null; } })() : null);
   return box;
 }
-function put(el, ...kids) { el.replaceChildren(...kids.flat().filter(Boolean)); }
+function put(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter(Boolean)); }
+const notesList = items => h('ul.cp-upd-notes', items.map(x => h('li', x)));
+
+// Once per new version: after the app (or the website) has updated, a pop-up lists what changed since the version this
+// device last ran. A first visit shows nothing; a device that used the app before this was added counts as an update.
+export async function whatsNew() {
+  const v = await appVersion();
+  if (!v?.version) return;
+  const KEY = G.id + ':seenVersion';
+  let seen = null;
+  try { seen = localStorage.getItem(KEY); localStorage.setItem(KEY, v.version); } catch { return; }
+  if (seen === v.version) return;
+  if (seen == null) {
+    let used = false;
+    // split.v1 is written on every first visit, so it doesn't count as having used the app
+    try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(G.id + ':') && k !== KEY && k !== G.id + ':split.v1') { used = true; break; } } } catch { /* private mode */ }
+    if (!used) return;
+  }
+  const log = await changelog();
+  const cur = log.find(x => x.version === v.version);
+  if (!cur?.changes?.length) return;
+  await ask({ title: 'Updated to v' + v.version, text: 'What\'s new in this version:', items: cur.changes, yes: 'Got it' });
+}
+
+// The Android app's "Update available" prompt, drawn as the app's own pop-up. The app finds the update on launch and
+// holds one prompt; takePrompt() hands it over once (now, or in an app-update event if the check finishes later).
+export function updatePrompt() {
+  const B = window.AndroidBridge;
+  if (!B?.takePrompt) return;
+  let fromPrompt = false;
+  const show = async () => {
+    let d; try { d = JSON.parse(B.takePrompt() || 'null'); } catch { d = null; }
+    if (!d?.latest) return;
+    const latest = 'v' + String(d.latest).replace(/^v/i, '');
+    const notes = Array.isArray(d.notes) ? d.notes.filter(x => typeof x === 'string' && x.trim()).slice(0, 20) : [];
+    const pick = await choose({ title: 'Update available',
+      text: `FFBE Companion ${latest} is out (you have v${d.installed || '?'}). Your box, teams and saves are kept.` + (notes.length ? ' What\'s new:' : ''),
+      items: notes, buttons: [['skip', 'Skip this version'], ['no', 'Later'], ['yes', 'Install', true]] });
+    if (pick === 'skip') B.skipUpdate?.();
+    if (pick === 'yes') { fromPrompt = true; B.installUpdate(); toast('Downloading ' + latest + '…'); }
+  };
+  addEventListener('app-update', async e => {
+    const st = e.detail?.state;
+    if (e.detail?.prompt) show();
+    else if (fromPrompt && st === 'permission') {
+      fromPrompt = false;
+      if (await ask({ title: 'One more step', text: 'Android needs your permission to install updates for FFBE Companion. Allow it on the screen that just opened, then come back here and tap Install update.', yes: 'Install update', no: 'Not now' })) { fromPrompt = true; B.installUpdate(); }
+    } else if (fromPrompt && st === 'error') { fromPrompt = false; toast(e.detail.message || 'The update failed.'); }
+    else if (fromPrompt && st === 'installing') fromPrompt = false;
+  });
+  show();
+}
 
 function worldPanel(x, done, chal, nx) {
   const { w } = x;

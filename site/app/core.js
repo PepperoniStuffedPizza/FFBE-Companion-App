@@ -30,6 +30,10 @@ export const asset = p => (p ? G.base + p : '');
 let verP;
 export const appVersion = () => (verP ??= fetch('version.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null));
 export const versionLabel = v => (v ? `v${v.version}` : ''); // the build number stays inside the app (Android needs it), not on screen
+// what changed in each version, newest first: [{ version, date, changes: [...] }] (site/changelog.json; the release
+// workflow copies the same bullets into the GitHub release notes, which the Android update prompt shows)
+let logP;
+export const changelog = () => (logP ??= fetch('changelog.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : [])).catch(() => []));
 
 // Index files store each record as a positional array ("fields" names the slots).
 // That keeps the always-loaded files small once a game has thousands of entries.
@@ -192,6 +196,43 @@ export function toast(msg) {
   requestAnimationFrame(() => t.classList.add('in'));
   setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 300); }, 2600);
 }
+
+// choose({ title, text, items, buttons }) -> Promise<value>: the app's own pop-up, a menu window with a title, a line of
+// text, an optional bullet list and its buttons ([value, label, gold?], drawn left to right). The same box on the website
+// and in the Android app. A tap outside it does nothing (only a button closes it); Escape or the phone's back button
+// gives 'no'. Pop-ups queue: a second one waits until the first is answered.
+let queue = Promise.resolve();
+export function choose({ title, text = '', items = [], buttons = [['yes', 'OK', true]] }) {
+  const run = () => new Promise(done => {
+    const dlg = h('dialog.dlg', { 'aria-labelledby': 'dlg-t' },
+      h('form.dlg-in', { method: 'dialog' },
+        h('h2.dlg-t#dlg-t', title),
+        text ? h('p.dlg-x', text) : null,
+        items.length ? h('ul.dlg-list', items.map(i => h('li', i))) : null,
+        h('div.dlg-b' + (buttons.length > 2 ? '.many' : ''), buttons.map(([value, label, gold]) => h('button.btn.sm' + (gold ? '.gold' : ''), { value, autofocus: gold || null }, label)))));
+    dlg.addEventListener('close', () => { done(dlg.returnValue || 'no'); dlg.remove(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+  const p = queue.then(run);
+  queue = p.catch(() => {});
+  return p;
+}
+// ask({ title, text, items, yes, no }) -> Promise<boolean>: choose() with one or two buttons (no `no`: a notice).
+export const ask = ({ title, text = '', items = [], yes = 'OK', no = '' }) =>
+  choose({ title, text, items, buttons: [no ? ['no', no] : null, ['yes', yes, true]].filter(Boolean) }).then(v => v === 'yes');
+
+// The phone's back button (MainActivity asks window.appBack() first): close the top pop-up, then the More sheet or the
+// Account menu; only when nothing is open does Back go to the previous page.
+window.appBack = () => {
+  const dlg = [...document.querySelectorAll('dialog.dlg[open]')].pop();
+  if (dlg) { dlg.close('no'); return true; }
+  for (const sel of ['#more-sheet:not([hidden])', '.acct-menu:not([hidden])']) {
+    const el = document.querySelector(sel);
+    if (el) { el.hidden = true; document.querySelectorAll('[aria-controls="more-sheet"], .acct-btn').forEach(b => b.setAttribute('aria-expanded', 'false')); return true; }
+  }
+  return false;
+};
 
 // Sideways rows fade the edge that has more content beyond it.
 export function edgeFade(el) {

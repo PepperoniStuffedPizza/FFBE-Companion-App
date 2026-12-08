@@ -58,6 +58,16 @@ docker run --rm -v "%CD%:/w" -w /w ffbe-ocr python -I tools/ffbe-anim.py tools/c
 # where each sprite meets the ground (seats units on the unit page's base), then ffbe-units.mjs build
 docker run --rm -v "%CD%:/w" -w /w ffbe-ocr python -I tools/ffbe-ground.py
 ```
+
+## Tap-to-attack (added 2026-12-08)
+```
+# the basic-attack timelines, next to the sheets above
+docker run --rm -v "%CD%:/w" -w /w ffbe-ocr python -I tools/cpk_extract_all.py tools/cache/cdn/gl tools/cache/cdn/anim-gl "^unit_atk_cgs_.*\.csv$"
+docker run --rm -v "%CD%:/w" -w /w ffbe-ocr python -I tools/cpk_extract_all.py tools/cache/cdn/jp tools/cache/cdn/anim-jp "^unit_atk_cgs_.*\.csv$"
+# every form with an idle or battle animation: assets/units/atk/<id>.webp + data/unit-atk.json (length, offsets); uses all cores
+docker run --rm -v "%CD%:/w" -w /w ffbe-ocr python -I tools/ffbe-attack.py
+```
+Also in the packs, if ever wanted: magic_atk, limit_atk, win, move and dying timelines (same format).
 - **The format:** `unit_cgg_<id>.csv` holds the part groups. Each row is `anchor, count`, then 11 fields per part: `x, y, flip (1 h / 2 v / 3 both), blend (1 additive), opacity %, rotation°, sheet x, y, w, h, page`. Parts are listed front to back.
 - **The timeline:** `unit_standby_cgs_<id>.csv` has one row per frame: `group, x, y, delay` (in 1/60 s).
 - **Other actions:** `limit_atk`, `atk`, `magic_atk`, `win`, `move` and `dying` use the same files. Pass the action name instead of `standby`.
