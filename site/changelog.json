@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.14",
+    "date": "2026-12-09",
+    "changes": [
+      "Team Builder: tap the chosen goal under Build for (All-round, Damage, Tanky, Easy to use) again to clear it. With no goal or event, the party isn't rated and Auto-pick waits until you pick one."
+    ]
+  },
+  {
     "version": "1.0.13",
     "date": "2026-12-09",
     "changes": [

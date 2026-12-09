@@ -238,7 +238,8 @@ export async function teamView() {
     slots: Array.from({ length: T.slots }, (_, i) => parseM((pick('u') || '').split(',')[i])),
     friend: parseM(pick('fr'), { friend: true }),
     ev: pick('ev') || null, d: pick('d') != null ? +pick('d') : null,
-    goal: T.goals.some(g => g.id === pick('goal')) ? pick('goal') : T.goals[0].id,
+    // 'none' = no goal chosen (tap the chosen goal again to clear it)
+    goal: pick('goal') === 'none' || T.goals.some(g => g.id === pick('goal')) ? pick('goal') : T.goals[0].id,
     pool: pick('pool') === 'all' ? 'all' : 'box',
     fillFriend: pick('ff') !== '0',
     noRes: pick('nr') !== '0', // leave out units marked as reserves
@@ -314,7 +315,9 @@ export async function teamView() {
   const narrow = (pool, friend = false, res = reserves(), cut = cutoff()) => pool.filter(m => friend || !st.noRes || !res.has(m.id)).map(m => dated(m, cut)).filter(Boolean);
   const leftOutWhy = () => [st.noRes && reserves().size ? 'your reserves' : null, cutoff() ? `units not out by ${fmt.date(cutoff().date, true)}` : null].filter(Boolean);
 
-  const needsNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.needs || [] : T.goals.find(g => g.id === st.goal).needs);
+  const goalOf = () => T.goals.find(g => g.id === st.goal) || null;
+  const noGoal = () => !EV && !goalOf();
+  const needsNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.needs || [] : goalOf()?.needs || []);
   const party = () => [...st.slots.filter(Boolean), ...(st.friend ? [st.friend] : [])];
 
   /* ---------- page parts (each redrawn by draw()) ---------- */
@@ -356,13 +359,14 @@ export async function teamView() {
     const coreHave = core.filter(f => f.type !== 'DPS' && ms.some(m => (m.p.lv[f.id] || 0) >= 2)).length + (dps ? 1 : 0);
     const coreAll = core.filter(f => f.type !== 'DPS').length + 1;
     const fit = ms.length ? fitPct(ms, needs, c) : 0;
-    const target = EV ? `${EV.title}${EV.groups.length > 1 ? ` (${EV.groups[st.d].label})` : ''}` : `${T.goals.find(g => g.id === st.goal).label} team`;
+    const target = EV ? `${EV.title}${EV.groups.length > 1 ? ` (${EV.groups[st.d].label})` : ''}` : goalOf() ? `${goalOf().label} team` : null;
     put(status, 
-      h('div.ts-fit', { style: { '--fit': `${fit}%` }, 'aria-hidden': 'true' }, h('b', ms.length ? `${fit}%` : '–')),
+      h('div.ts-fit', { style: { '--fit': `${target ? fit : 0}%` }, 'aria-hidden': 'true' }, h('b', ms.length && target ? `${fit}%` : '–')),
       h('div.ts-text',
         h('p.ts-main', n === T.slots ? 'Full party' : n ? `${n} of ${T.slots} slots filled` : 'Empty party', st.friend ? ' + friend' : '',
           ms.length ? ` · ${coreHave} of ${coreAll} core jobs at Solid or better` : ''),
-        h('p.ts-sub', ms.length ? ['Fit for ', h('b', target), ': ', h('b.num', `${fit}%`), ' of what it asks for.'] : ['Add units, or press ', h('b', 'Auto-pick'), ' to fill the party from your box.'])));
+        h('p.ts-sub', !target ? 'No goal chosen: pick one under Build for, or an event, to rate the party and use Auto-pick.'
+          : ms.length ? ['Fit for ', h('b', target), ': ', h('b.num', `${fit}%`), ' of what it asks for.'] : ['Add units, or press ', h('b', 'Auto-pick'), ' to fill the party from your box.'])));
   }
 
   function slotCard(m, i) {
@@ -391,20 +395,20 @@ export async function teamView() {
   }
 
   function drawCtl() {
-    const goalChips = h('div.fg-chips', T.goals.map(g => h('button.chip', { type: 'button', 'aria-pressed': String(!EV && st.goal === g.id), title: g.say, onclick() { st.goal = g.id; if (EV) { st.ev = null; EV = null; } draw(); } }, g.label)));
+    const goalChips = h('div.fg-chips', T.goals.map(g => h('button.chip', { type: 'button', 'aria-pressed': String(!EV && st.goal === g.id), title: g.say, onclick() { st.goal = !EV && st.goal === g.id ? 'none' : g.id; if (EV) { st.ev = null; EV = null; } draw(); } }, g.label)));
     const poolChips = h('div.fg-chips', [['box', `My Box (${Object.keys(readBox().units).length})`], ['all', 'Every unit']].map(([v, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(st.pool === v), onclick() { st.pool = v; draw(); } }, t)));
     const ff = h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.fillFriend || null, onchange(e) { st.fillFriend = e.target.checked; save(); } }), h('span', 'Fill the friend slot'));
     // bases under the party: one setting shared with the unit page's Base on / off button
     const bases = h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: store.get('unit.base', true) || null, onchange(e) { store.set('unit.base', e.target.checked); floorEl.classList.toggle('nobase', !e.target.checked); } }), h('span', 'Show bases'));
     put(ctlEl, 
       h('div.tctl-row',
-        h('button.btn.gold', { type: 'button', onclick: runAuto }, 'Auto-pick'),
+        h('button.btn.gold', { type: 'button', onclick: runAuto, disabled: noGoal() || null, title: noGoal() ? 'Pick a goal or an event first' : null }, 'Auto-pick'),
         h('button.btn.sm.ghost', { type: 'button', onclick() {
           const keep = { slots: st.slots.slice(), friend: st.friend };
           st.slots = st.slots.map(() => null); st.friend = null; draw();
           undoToast('Party cleared', () => { st.slots = keep.slots; st.friend = keep.friend; draw(); });
         } }, 'Clear'), bases),
-      h('div.fgroup', { role: 'group', 'aria-label': 'Build for' }, h('span.fg-l', EV ? 'Building for an event' : 'Build for'), EV ? h('p.small.dim', 'Pick a goal to leave the event.') : null, goalChips),
+      h('div.fgroup', { role: 'group', 'aria-label': 'Build for' }, h('span.fg-l', EV ? 'Building for an event' : 'Build for'), EV ? h('p.small.dim', 'Pick a goal to leave the event.') : h('p.small.dim', 'Tap the chosen goal again to clear it.'), goalChips),
       h('div.fgroup', { role: 'group', 'aria-label': 'Auto-pick from' }, h('span.fg-l', 'Auto-pick from'), poolChips, ff),
       h('div.fgroup', { role: 'group', 'aria-label': 'Leave out' }, h('span.fg-l', 'Leave out'),
         h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.noRes || null, onchange(e) { st.noRes = e.target.checked; draw(); } }),
@@ -421,6 +425,7 @@ export async function teamView() {
       h('p.fine', 'Auto-pick keeps any unit you marked ', h('b', 'Keep'), ' (tap a slot) and fills the rest. ', st.pool === 'all' ? 'Every unit: a plan for units you do not own yet.' : 'Your box: each unit at its best copy.'));
   }
   function runAuto() {
+    if (noGoal()) { toast('Pick a goal or an event first: auto-pick needs something to build for.'); return; }
     const full = st.pool === 'all' ? allPool() : boxPool();
     if (!full.length) { toast('Your box is empty: add units in My Box, or auto-pick from Every unit.'); return; }
     const res = reserves(), cut = cutoff();

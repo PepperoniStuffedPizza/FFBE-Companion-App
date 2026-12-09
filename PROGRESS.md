@@ -375,3 +375,7 @@ docker exec ffbe-companion nginx -s reload
 
 ## Phase 32: v1.0.12 reverted v1.0.13 (2026-12-09)
 - [x] Asked: revert the last change. Recommended units show rarity again whether or not the date limit is on (as in v1.0.11). Released as v1.0.13 so the APK installs over v1.0.12.
+
+## Phase 33: clear the Build for goal v1.0.14 (2026-12-09)
+- [x] Asked: the Build for goals (All-round, Damage, Tanky, Easy to use) couldn't be unselected. Tapping the chosen goal again now clears it (`goal=none`, kept in the address and last team). With no goal and no event: no needs, the fit shows "–" with a hint, Auto-pick is disabled (and says why if reached), the picker sorts by damage power.
+- [x] Checked: clear, reload keeps it cleared, pick Damage and auto-pick, clear with a full party, every tab: 0 page errors.
