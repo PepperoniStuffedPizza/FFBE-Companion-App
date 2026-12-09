@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.15",
+    "date": "2026-12-09",
+    "changes": [
+      "Team Builder: events now weigh boss attacks by how often the wiki says they come (every turn, every N turns, once at an HP threshold), so a single-target spell fired every other turn asks for magic cover even when most of the boss's listed spells hit the whole party.",
+      "Team Builder: a boss's normal attacks (\"Up to 8 attacks per turn\") now count as physical hits on one target, which a physical cover tank takes.",
+      "Team Builder: with the event date limit on, What to bring says when no unit out by then had a job yet, instead of only \"Nobody in this party brings it\"."
+    ]
+  },
+  {
     "version": "1.0.14",
     "date": "2026-12-09",
     "changes": [

@@ -627,6 +627,9 @@ export async function teamView() {
   const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k);
   function bringRows(needs, c, ms) {
     const sorted = [...needs].sort((a, b) => b.w - a.w);
+    // with the date limit on, a job no unit out by then has at all is said plainly (it isn't the party's fault)
+    const cut = cutoff(), outAll = cut ? narrow(allPool(), true, new Set(), cut) : null;
+    const noneYet = n => outAll && n.k === 'fam' && !outAll.some(m => (m.p.lv[n.fam] || 0) >= 1);
     return h('ul.tbring', sorted.map(n => {
       const r = meet(n, ms, c);
       const state = n.k === 'avoid' ? (r.by.length ? 'gap' : 'note') : !ms.length ? 'open' : r.s >= 0.99 ? 'have' : r.s > 0.3 ? 'part' : 'gap';
@@ -636,7 +639,8 @@ export async function teamView() {
         h('div', h('p.tbring-t', n.k === 'fam' ? famIcon(fam(n.fam)) : n.k === 'el' || n.k === 'avoid' || n.k === 'resel' ? img(elCfg(n.el).icon, '', { w: 20, h: 20, cls: 'elic' }) : null, h('b', needLabel(n)), h('span.tbring-w', word)),
           n.why ? h('p.tbring-why', n.why) : null,
           ms.length && r.by.length ? h('p.tbring-by', h('span.dim', n.k === 'avoid' ? 'Only hits resisted elements: ' : 'In this party: '), r.by.map(m => m.name).join(', ')) : null,
-          ms.length && !r.by.length && n.k !== 'avoid' ? h('p.tbring-by.dim', 'Nobody in this party brings it.') : null));
+          noneYet(n) ? h('p.tbring-by.dim', `No unit out by ${fmt.date(cut.date, true)} had it yet.`)
+            : ms.length && !r.by.length && n.k !== 'avoid' ? h('p.tbring-by.dim', 'Nobody in this party brings it.') : null));
     }));
   }
   // the types the needs call for: two damage dealers, then the three heaviest support jobs

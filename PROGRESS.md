@@ -379,3 +379,9 @@ docker exec ffbe-companion nginx -s reload
 ## Phase 33: clear the Build for goal v1.0.14 (2026-12-09)
 - [x] Asked: the Build for goals (All-round, Damage, Tanky, Easy to use) couldn't be unselected. Tapping the chosen goal again now clears it (`goal=none`, kept in the address and last team). With no goal and no event: no needs, the fit shows "–" with a hint, Auto-pick is disabled (and says why if reached), the picker sorts by damage power.
 - [x] Checked: clear, reload keeps it cleared, pick Damage and auto-pick, clear with a full party, every tab: 0 page errors.
+
+## Phase 34: attack frequency and normal attacks for cover needs v1.0.15 (2026-12-09)
+- [x] Asked: why auto-pick didn't add a magic cover unit for The Ambitious Engineer and the Darkening Cloud. Cause: cover was weighed by counting listed abilities (7 of 8 magic attacks party-wide → magic cover 0.8), ignoring that Famfrit's single-target Briny Cannonade comes every other turn (every turn once Cid is down), and Cid's up to 8 normal attacks a turn were not read at all.
+- [x] `patternsIn()` + `abil.use` in `ffbe-team.mjs`; ptank/mtank weights from use-weighted shares; targets with no column are read from the effect text, unknown ones left out (fixes hybrids and blank targets counting as single-target). Wave 2 now: magic cover 2, physical cover 2 (normal attacks). Across all events: magic cover up in 4 groups, down in 13 (all-party-wide magic), physical cover changed in 33.
+- [x] What to bring: "No unit out by <date> had it yet." when the date limit leaves no unit with that job (here magic cover: on Global by July 2017 only White Knight Noel had it, at 7★, which came in March 2018).
+- [x] Checks: event with date on/off (date off auto-pick adds Daisy and Kimahri), 0 page errors.
