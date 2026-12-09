@@ -1,1 +1,1 @@
-{"5 6 7":{"breaks":"Scan Enemy: Reduce DEF and SPR by 50% for 3 turns to one enemy","imperil":"LB Meteor Swarm: Reduce resistance to Fire by 100% for 3 turns to all enemies","mdps":"LB Meteor Swarm: 25.8x"}}
+{"5 6 7":{"breaks":"Scan Enemy: Reduce DEF and SPR by 50% for 3 turns to one enemy","imperil":"LB Meteor Swarm: Reduce resistance to Fire by 100% for 3 turns to all enemies","noreflect":"LB Meteor Swarm: Magic fire damage (12.9x * 2 = 25.8x, MAG) to all enemies (ignore reflect)","mdps":"LB Meteor Swarm: 25.8x"}}

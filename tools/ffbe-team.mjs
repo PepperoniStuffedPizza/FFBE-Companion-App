@@ -24,7 +24,9 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const ELEMENTS = ['fire', 'ice', 'lightning', 'water', 'wind', 'earth', 'light', 'dark'];
 const AILMENTS = ['poison', 'blind', 'sleep', 'silence', 'paralyze', 'confuse', 'disease', 'petrify'];
 // the order of the level digits in team-units.json (game.json team.families gives each one its words)
-export const FAMILIES = ['pdps', 'mdps', 'ptank', 'mtank', 'mitig', 'heal', 'status', 'raise', 'breaks', 'buffs', 'imperil', 'killers', 'imbue', 'lb', 'mp'];
+// (new families go at the end, so older digits keep their place)
+export const FAMILIES = ['pdps', 'mdps', 'ptank', 'mtank', 'mitig', 'heal', 'status', 'raise', 'breaks', 'buffs', 'imperil', 'killers', 'imbue', 'lb', 'mp',
+  'dispel', 'guard', 'elres', 'noreflect'];
 // killer races as the skill text names them, and the words boss infoboxes use for each
 const RACES = {
   Beasts: /beast/i, Avians: /bird|avian/i, Aquatics: /aqua/i, Demons: /demon/i, Humans: /human/i, Machinas: /machin|mech/i,
@@ -78,7 +80,8 @@ function modifier(par) {
 function profile(lines) {
   const best = {}; // fam -> [level, why]
   const set = (fam, level, why) => { if (level > 0 && (!best[fam] || level > best[fam][0])) best[fam] = [level, why]; };
-  const imp = {}, imb = new Set(), kil = {}, own = new Set(), ails = new Set();
+  const imp = {}, imb = new Set(), kil = {}, own = new Set(), ails = new Set(), resEl = {};
+  let noRefl = 0; // the strongest magic damage skill that ignores reflect
   let regen = null, healAll = null, cureAll = false, resAll = new Set(), cast = 1;
   const dmg = { P: [], M: [] }; // [skill, mod, els]
   const selfImbue = new Set();
@@ -95,6 +98,7 @@ function profile(lines) {
       const t = m[1].toLowerCase();
       if (t !== 'magic') dmg.P.push([skill, mod, els]);
       if (t !== 'physical') dmg.M.push([skill, mod, els]);
+      if (t !== 'physical' && /ignore reflect/i.test(line) && mod > noRefl) { noRefl = mod; best.__noreflWhy = why; }
     } else if ((m = line.match(/^(\d+) (physical|magic) attacks \(([^)]*)\)/i))) {
       dmg[m[2][0].toUpperCase() === 'P' ? 'P' : 'M'].push([skill, modifier(m[3]), []]);
     }
@@ -133,6 +137,16 @@ function profile(lines) {
     if (party && (m = line.match(/^increase ((?:ATK|DEF|MAG|SPR)(?:(?:,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*) by (\d+)% for \d+ turns?/i))) {
       const stats = statList(m[1]);
       if (stats.includes('ATK') || stats.includes('MAG')) set('buffs', lvl(+m[2], 1, 100, 200), why);
+      // DEF/SPR buffs: the older way to soften big hits (50% Solid, 100% Strong)
+      if (stats.includes('DEF') || stats.includes('SPR')) set('guard', lvl(+m[2], 1, 50, 100) - (stats.includes('DEF') && stats.includes('SPR') ? 0 : 1), why);
+    }
+    // remove the enemy's buffs (its Protect, Shell, Bravery…)
+    if (/^remove all buffs(?: and debuffs)? from (one enemy|all enemies)/i.test(line) || /^dispel(?:ga)? (?:one enemy|all enemies)/i.test(line)) set('dispel', /all enemies/i.test(line) ? 3 : 2, why);
+    // element resistance for the party: 50% Solid, 100% Strong
+    if (party && (m = line.match(/^increase resistance to ([a-z ,]+?) by (\d+)%/i))) {
+      const els = m[1].split(/,|\band\b/).map(elOf).filter(Boolean), p = +m[2];
+      for (const e of els) resEl[e] = Math.max(resEl[e] || 0, p);
+      if (els.length) set('elres', lvl(p, 1, 50, 100), why);
     }
     // imperil
     if (/enem/i.test(line) && (m = line.match(/reduce resistance to ([a-z ,]+?) by (\d+)%/i))) {
@@ -181,6 +195,9 @@ function profile(lines) {
   // damage: the strongest skill of each kind, times the casts a turn
   const top = list => list.reduce((a, d) => (d[1] > a[1] ? d : a), ['', 0, []]);
   const tp = top(dmg.P), tm = top(dmg.M);
+  // spells that ignore reflect: Strong when its best spell does, Solid when one of half its power does
+  const nrWhy = best.__noreflWhy; delete best.__noreflWhy;
+  if (noRefl && tm[1]) set('noreflect', noRefl >= tm[1] ? 3 : noRefl >= tm[1] * 0.5 ? 2 : 1, nrWhy);
   const mainEls = (list, t) => [...new Set(list.filter(d => t[1] && d[1] >= t[1] * 0.5).flatMap(d => d[2]))];
   const elsP = [...new Set([...mainEls(dmg.P, tp), ...(tp[1] ? selfImbue : [])])];
   const elsM = mainEls(dmg.M, tm);
@@ -189,7 +206,7 @@ function profile(lines) {
     rawP: tp[1] * Math.min(cast, 3), rawM: tm[1] * Math.min(cast, 3),
     whyP: tp[1] ? `${tp[0]}: ${tp[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
     whyM: tm[1] ? `${tm[0]}: ${tm[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
-    els: [...new Set([...elsP, ...elsM])], elsP, elsM, imp, imb: [...imb], kil, own: [...own], ails: [...ails], cast,
+    els: [...new Set([...elsP, ...elsM])], elsP, elsM, imp, imb: [...imb], kil, own: [...own], ails: [...ails], cast, resEl,
   };
 }
 
@@ -254,7 +271,21 @@ async function buildUnits() {
     // release date on a Global clock: Japan ran about a year ahead, so a Japan-only date is moved forward a year
     const gl = r[at('released')], jp = r[at('releasedJp')];
     const date = gl || (jp ? `${+jp.slice(0, 4) + 1}${jp.slice(4)}` : '');
-    all.push({ id, name: d.name, forms, role: String(r[at('role')] || ''), date, anim: d.anim || '', shift: !!d.shiftOf });
+    all.push({ id, name: d.name, forms, role: String(r[at('role')] || ''), date, anim: d.anim || '', shift: !!d.shiftOf, number: +d.number || 0 });
+  }
+  // Units with no recorded release date (mostly event rewards) get an estimate for the Team Builder's date filter:
+  // compendium numbers follow release order, so the date of the nearest dated unit by number (within 40), else
+  // the date of another unit with the same name. The estimate is on the Global clock, like u.date.
+  const datedByNum = all.filter(u => u.date && u.number).sort((a, b) => a.number - b.number);
+  const est = {};
+  for (const u of all.filter(x => !x.date && x.number)) {
+    let bestU = null;
+    for (const v of datedByNum) { const dd = Math.abs(v.number - u.number); if (dd <= 40 && (!bestU || dd < Math.abs(bestU.number - u.number))) bestU = v; }
+    if (bestU) est[u.id] = bestU.date;
+  }
+  for (const u of all.filter(x => !x.date && !est[x.id])) {
+    const sib = all.filter(v => v !== u && v.name === u.name).map(v => v.date || est[v.id]).filter(Boolean).sort()[0];
+    if (sib) est[u.id] = sib;
   }
   // damage power (0-100), a rough guide in three parts:
   //   45% the percentile of the strongest damage skill x casts a turn, among every unit's top form, per damage kind
@@ -286,7 +317,7 @@ async function buildUnits() {
       const lv = { ...Object.fromEntries(Object.entries(pr.best).map(([f, [l]]) => [f, l])),
         pdps: lvl(powP, 1, 55, 80), mdps: lvl(powM, 1, 55, 80) };
       const row = [FAMILIES.map(f => lv[f] || 0).join(''), powP, powM, pr.els.join(','), Object.entries(pr.imp).map(([e, p]) => `${e}:${p}`).join(','),
-        pr.imb.join(','), Object.entries(pr.kil).map(([r, p]) => `${r}:${p}`).join(','), pr.own.join(','), pr.ails.join(','), pr.stats || 0, pr.elsP.join(','), pr.elsM.join(',')];
+        pr.imb.join(','), Object.entries(pr.kil).map(([r, p]) => `${r}:${p}`).join(','), pr.own.join(','), pr.ails.join(','), pr.stats || 0, pr.elsP.join(','), pr.elsM.join(','), Object.entries(pr.resEl).map(([e, p]) => `${e}:${p}`).join(',')];
       const key = JSON.stringify(row);
       if (!groups.has(key)) groups.set(key, { tiers: [], row });
       groups.get(key).tiers.push(t);
@@ -305,13 +336,17 @@ async function buildUnits() {
   const out = {
     about: 'Role profiles read from each unit\'s skill text by tools/ffbe-team.mjs. A row per group of forms that share a profile.',
     families: FAMILIES,
-    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM'],
+    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl'],
     rows,
     anim: Object.fromEntries(all.filter(u => u.anim).map(u => [u.id, u.anim.replace(/^assets\/units\/anim\//, '')])),
     // the share of each animation's height that is empty under its solid pixels (tools/ffbe-ground.py): the
     // party floor drops each sprite by it so the unit stands on its base
-    foot: Object.fromEntries(all.map(u => [u.id, ground[u.anim.replace(/^assets\/units\//, '')]]).filter(([, g]) => g).map(([id, [f, ht]]) => [id, +(f / ht).toFixed(4)])),
+    // (without tools/cache/unit-ground.json, the values already in team-units.json are kept)
+    foot: Object.keys(ground).length
+      ? Object.fromEntries(all.map(u => [u.id, ground[u.anim.replace(/^assets\/units\//, '')]]).filter(([, g]) => g).map(([id, [f, ht]]) => [id, +(f / ht).toFixed(4)]))
+      : ((await readJson(path.join(DATA, 'team-units.json')).catch(() => null))?.foot || {}),
     shift: all.filter(u => u.shift).map(u => u.id), // Brave Shift forms (their base glows violet)
+    est, // estimated Global release date of units with none recorded (for the date filter)
   };
   await writeJson(path.join(DATA, 'team-units.json'), out);
   // a quick read of the spread, so a bad pattern shows up in the log
@@ -369,11 +404,43 @@ const resNum = v => {
   return m ? +m[0] : null;
 };
 // the heading a template sits under: "Boss Info (LGD)" -> "LGD", "Stage 1: Brachiosaur" stays
+// (headings of a boss's own attack lists, such as "Regular attacks", are not fight names: a second boss box under
+// "Wave 2" with no heading of its own belongs to Wave 2)
+const NOT_A_FIGHT = /^(abilities|abilities and ai|ai|attacks?|conditional attacks?|regular attacks?|preemptive( strike| attacks?)?|strategy|tips|notes?|passive abilities|counters?)$/i;
 function headingBefore(text, pos) {
-  const hs = [...text.slice(0, pos).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)];
+  const hs = [...text.slice(0, pos).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)].filter(h => !NOT_A_FIGHT.test(cleanWiki(h[2])));
   if (!hs.length) return '';
   const t = cleanWiki(hs[hs.length - 1][2]);
   return t.replace(/^Boss (?:Info|Guide)\s*/i, '').replace(/^\((.*)\)$/, '$1').trim() || t;
+}
+
+// A boss's attacks, whichever way the page writes them, as { name, effect, target, atk, element }:
+//   {{mstable}} templates; a wikitable with Name / Effect / Target / ATK columns; or bullet lines
+//   "* '''Gatling Gun''': Magic damage (2.2x) to all enemies." (from the bullets the kind, element and target are read)
+const EL_RE = ELEMENTS.join('|');
+function bulletAbility(name, eff) {
+  const atk = /\bhybrid\b/i.test(eff) ? 'Hybrid' : /physical (?:[a-z ,]*?)?damage/i.test(eff) && !/magic damage/i.test(eff) ? 'Physical' : /magic(?:al)? (?:[a-z ,]*?)?damage/i.test(eff) ? 'Magic' : /fixed damage/i.test(eff) ? 'Fixed' : '';
+  const em = eff.match(new RegExp(`((?:${EL_RE})(?:\\s*(?:,|and|/)\\s*(?:${EL_RE}))*)\\s+(?:physical|magic|magical|hybrid)`, 'i'));
+  const target = /to self\b|to caster\b/i.test(eff) ? 'Self' : /\b(?:one|an) ally\b|all allies|other enem/i.test(eff) ? 'Ally' : /all (?:enemies|units)|whole party/i.test(eff) ? 'AoE' : /one (?:enemy|unit)|random (?:enem|unit)|single/i.test(eff) ? 'ST' : '';
+  return { name, effect: eff, target, atk, element: em ? em[1] : '' };
+}
+function abilitiesIn(region) {
+  const out = templates(region, 'mstable').map(t => { const f = fields(t.body); return { name: f.name, effect: f.effect, target: f.target, atk: f.atk || f.dmg, element: f.element }; });
+  // wikitables with Name and Effect columns (rows with no name are the page's empty placeholders)
+  for (const tb of region.matchAll(/\{\|[^\n]*\n([\s\S]*?)\n\|\}/g)) {
+    const head = (tb[1].match(/^!(.*)$/m)?.[1] || '').split(/!!/).map(h => cleanWiki(h.replace(/^[^|]*\|(?!\|)/, '')).toLowerCase());
+    const col = k => head.findIndex(h => h === k || h.startsWith(k));
+    if (col('name') < 0 || col('effect') < 0) continue;
+    for (const row of tb[1].split(/\n\|-[^\n]*/).slice(1)) {
+      const cells = row.split('\n').filter(l => l.startsWith('|')).flatMap(l => l.slice(1).split('||')).map(c => c.trim());
+      const c = k => (col(k) >= 0 ? cells[col(k)] || '' : '');
+      if (!cleanWiki(c('name'))) continue;
+      out.push({ name: c('name'), effect: c('effect'), target: c('target'), atk: c('atk') || c('dmg'), element: c('element') });
+    }
+  }
+  // "* '''Name''': effect" or "* '''Name:''' effect"
+  if (!out.length) for (const m of region.matchAll(/^\*\s*'''([^'\n]+?)(?::\s*'''|'''\s*:)\s*(.+)$/gm)) out.push(bulletAbility(m[1].trim(), cleanWiki(m[2])));
+  return out;
 }
 
 function bossOf(box, abilities) {
@@ -384,10 +451,13 @@ function bossOf(box, abilities) {
   for (const a of AILMENTS) { const v = resNum(f[a]); if (v !== null) ail[a] = v; }
   const raceText = cleanWiki(f.race);
   const other = cleanWiki(f['other-res']);
-  const a = { phys: 0, mag: 0, hyb: 0, fixed: 0, aoe: 0, st: 0, els: {}, ails: [], breaks: [], dispel: 0, death: 0, n: abilities.length, list: [] };
+  // buff: the biggest DEF/SPR/ATK/MAG buff it gives itself or another boss (that buff removal can take off);
+  // reflect: attacks that reflect spells; magST: magic hits on one target (a magic cover tank takes those)
+  const a = { phys: 0, mag: 0, hyb: 0, fixed: 0, aoe: 0, st: 0, magST: 0, els: {}, elsAoe: {}, ails: [], breaks: [], dispel: 0, death: 0, buff: 0, buffStats: [], reflect: 0, n: abilities.length, list: [] };
+  const buffStats = new Set();
   const ails = new Set(), breaks = new Set();
   for (const ab of abilities) {
-    const af = fields(ab);
+    const af = ab;
     const eff = cleanWiki(af.effect);
     const kind = cleanWiki(af.atk || af.dmg).toLowerCase();
     const tgt = cleanWiki(af.target).toLowerCase();
@@ -395,8 +465,19 @@ function bossOf(box, abilities) {
     else if (/hybrid/.test(kind)) a.hyb++;
     else if (/physical/.test(kind)) a.phys++;
     else if (/magic/.test(kind)) a.mag++;
-    if (/aoe|all/.test(tgt)) a.aoe++; else if (/st|one|single|random/.test(tgt)) a.st++;
-    for (const e of ELEMENTS) if (new RegExp(e, 'i').test(cleanWiki(af.element))) a.els[e] = (a.els[e] || 0) + 1;
+    const dmgHit = /physical|magic|hybrid|fixed/.test(kind) || /damage/i.test(eff);
+    const toAllies = /\bally\b|allies|self|caster|field/.test(tgt) && !/aoe|\bst\b/.test(tgt);
+    if (!toAllies) { if (/aoe|all/.test(tgt)) a.aoe++; else if (/st|one|single|random/.test(tgt)) a.st++; }
+    if (/magic/.test(kind) && /\bst\b|one|single|random/.test(tgt) && !/aoe/.test(tgt)) a.magST++;
+    if (dmgHit) for (const e of ELEMENTS) if (new RegExp(e, 'i').test(cleanWiki(af.element))) { a.els[e] = (a.els[e] || 0) + 1; if (/aoe|all/.test(tgt)) a.elsAoe[e] = (a.elsAoe[e] || 0) + 1; }
+    // its own buffs (or another boss's): "Increase DEF/SPR (999%) for 99 turns to caster", unless they can't be removed
+    const bm = eff.match(/increase ((?:atk|def|mag|spr)(?:\s*(?:\/|,|and)\s*(?:atk|def|mag|spr))*)[^.]*?(?:\((\d+)%\)|by (\d+)%)/i);
+    if (bm && (toAllies || /to (?:caster|self|one ally|all allies)/i.test(eff)) && !/cannot be (?:removed|dispelled)|can't be (?:removed|dispelled)/i.test(eff)) {
+      const pc = +(bm[2] || bm[3]);
+      if (pc > a.buff) a.buff = pc;
+      bm[1].split(/\s*(?:\/|,|and)\s*/).forEach(x => buffStats.add(x.toUpperCase()));
+    }
+    if (/reflect (?:all )?(?:spells|magic)/i.test(eff)) a.reflect++;
     if (/inflict|chance to/i.test(eff)) for (const x of ailsIn(eff)) ails.add(x);
     for (const x of ['charm', 'stop', 'berserk']) if (new RegExp(x, 'i').test(eff) && /inflict|chance/i.test(eff)) ails.add(x);
     const br = eff.match(/(?:decrease|reduce) ((?:ATK|DEF|MAG|SPR)(?:(?:\/|,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*)/i);
@@ -407,6 +488,7 @@ function bossOf(box, abilities) {
   }
   a.ails = [...ails];
   a.breaks = [...breaks];
+  a.buffStats = [...buffStats];
   return {
     name: cleanWiki(f.name) || 'Boss', race: raceText, races: RACE_KEYS.filter(r => RACES[r].test(raceText)), level: cleanWiki(f.level),
     hp: num(String(f.hp || '').replace(/[^\d]/g, '')) || null, res, ail, other,
@@ -416,7 +498,7 @@ function bossOf(box, abilities) {
 }
 
 // The needs a boss group asks of a team. Weights are what the auto-pick works with; min is the level a family should reach.
-function needsFor(bosses, bonus) {
+function needsFor(bosses, bonus, hasClears = false) {
   const N = [];
   const add = (n) => { const o = N.find(x => x.k === n.k && x.fam === n.fam && x.el === n.el); if (o) { o.w = Math.max(o.w, n.w); o.min = Math.max(o.min || 0, n.min || 0); if (n.why && !o.why.includes(n.why)) o.why += ` ${n.why}`; } else N.push(n); };
   const main = bosses[bosses.length - 1];
@@ -430,22 +512,34 @@ function needsFor(bosses, bonus) {
   }
   for (const [e, v] of Object.entries(weak).sort((a, b) => a[1] - b[1]).slice(0, 4))
     add({ k: 'el', el: e, w: 2 + (v <= -100 ? 1 : 0), why: `${who} take${names.length > 1 ? '' : 's'} ${-v}% more ${e} damage.` });
-  for (const [e, v] of Object.entries(resist)) add({ k: 'avoid', el: e, w: 1.5, why: `${who} resist${names.length > 1 ? '' : 's'} ${e} (${v >= 100 ? 'immune or absorbs' : `${v}%`}).` });
+  // (an element one boss is weak to and another resists is left to the weakness; when it resists most elements,
+  // the one "non-elemental damage" need below says it instead of a row per element)
+  if (Object.keys(resist).length < 4) for (const [e, v] of Object.entries(resist).filter(([e]) => !weak[e])) add({ k: 'avoid', el: e, w: 1.5, why: `${who} resist${names.length > 1 ? '' : 's'} ${e} (${v >= 100 ? 'immune or absorbs' : `${v}%`}).` });
   if (Object.keys(weak).length) add({ k: 'fam', fam: 'imperil', min: 1, w: 1, why: 'Imperil makes the weakness bigger.' });
+  // resists most elements: damage with no element (or one it doesn't resist) is what lands
+  if (Object.keys(resist).length >= 4) add({ k: 'neutral', w: 2, why: `${who} resist${names.length > 1 ? '' : 's'} ${Object.keys(resist).length} of the 8 elements: bring non-elemental damage and weapons with no element.` });
   // race
   const races = [...new Set(bosses.flatMap(b => b.races))];
   const raceWords = [...new Set(bosses.map(b => b.race).filter(Boolean))].join(' / ');
   if (races.length) add({ k: 'race', races, w: 1.5, why: `Race: ${raceWords}. Killers against ${races.join(' and ')} hit harder.` });
   // how they attack
-  const t = bosses.reduce((s, b) => { for (const k of ['phys', 'mag', 'hyb', 'fixed', 'aoe', 'st', 'dispel', 'death', 'n']) s[k] = (s[k] || 0) + b.abil[k]; return s; }, {});
+  const t = bosses.reduce((s, b) => { for (const k of ['phys', 'mag', 'hyb', 'fixed', 'aoe', 'st', 'magST', 'dispel', 'death', 'reflect', 'n']) s[k] = (s[k] || 0) + (b.abil[k] || 0); return s; }, {});
   const dmgN = t.phys + t.mag + t.hyb;
   if (t.n) {
     if (t.phys + t.hyb) add({ k: 'fam', fam: 'ptank', min: 2, w: 2 + ((t.phys + t.hyb) / Math.max(1, dmgN) >= 0.6 ? 1 : 0), why: `${t.phys + t.hyb} of its ${dmgN} damage attacks are physical: a physical cover tank takes them.` });
-    if (t.mag + t.hyb) add({ k: 'fam', fam: 'mtank', min: 2, w: (t.mag + t.hyb) / Math.max(1, dmgN) >= 0.4 ? 2 : 0.8, why: `${t.mag + t.hyb} of its ${dmgN} damage attacks are magic.` });
+    // a magic cover tank only takes magic hits on one target: when its magic is mostly party-wide, cover matters less
+    if (t.mag + t.hyb) add({ k: 'fam', fam: 'mtank', min: 2, w: (t.mag + t.hyb) / Math.max(1, dmgN) >= 0.4 && t.magST + t.hyb >= (t.mag + t.hyb) * 0.3 ? 2 : 0.8, why: `${t.mag + t.hyb} of its ${dmgN} damage attacks are magic${t.mag && !t.magST ? ', all of them party-wide' : ''}.` });
     if (t.aoe) {
       add({ k: 'fam', fam: 'mitig', min: 2, w: 2 + (t.aoe >= 4 ? 0.5 : 0), why: `${t.aoe} attacks hit the whole party: cover cannot take those, mitigation can.` });
       add({ k: 'fam', fam: 'heal', min: 2, w: 2, why: 'Party-wide hits need a party heal.' });
+      add({ k: 'fam', fam: 'guard', min: 2, w: t.aoe >= 4 ? 1.5 : 1, why: `Party DEF/SPR buffs soften ${(t.mag || 0) >= (t.phys || 0) ? 'magic' : 'physical'} hits on the whole party.` });
     }
+    // its elemental attacks: the party can resist them
+    const elHits = {};
+    for (const b of bosses) for (const [e, n] of Object.entries(b.abil.els || {})) elHits[e] = (elHits[e] || 0) + n + (b.abil.elsAoe?.[e] || 0);
+    for (const [e, n] of Object.entries(elHits).sort((x, y) => y[1] - x[1]).slice(0, 2))
+      add({ k: 'resel', el: e, w: n >= 3 ? 2 : 1.5, why: `${n >= 3 ? 'Several' : 'Some'} of its attacks are ${e}: a party ${e} resistance buff lowers them.` });
+    if (t.reflect) add({ k: 'reflect', w: 2, why: `${bosses.filter(b => b.abil.reflect).map(b => b.name).filter((x, i, l) => l.indexOf(x) === i).join(' and ')} reflect${bosses.filter(b => b.abil.reflect).length > 1 ? '' : 's'} spells: hit with physical attacks, or spells that ignore reflect.` });
     if (t.fixed) add({ k: 'fam', fam: 'heal', min: 3, w: 2.5, why: `${t.fixed} attacks deal fixed or % HP damage, which mitigation does not lower.` });
     if (t.dispel) add({ k: 'fam', fam: 'buffs', min: 2, w: 2, why: 'It removes buffs: bring a buffer who can put them back.' });
     if (t.death) add({ k: 'fam', fam: 'raise', min: 2, w: 2, why: 'It can KO outright: bring a raise or auto-revive.' });
@@ -453,6 +547,12 @@ function needsFor(bosses, bonus) {
     add({ k: 'fam', fam: 'ptank', min: 2, w: 2, why: 'Its attacks are not listed on the wiki: a cover tank is the safe pick.' });
     add({ k: 'fam', fam: 'mitig', min: 2, w: 1.5, why: '' });
     add({ k: 'fam', fam: 'heal', min: 2, w: 1.5, why: '' });
+  }
+  // buffs it gives itself or the other boss, that can be taken off
+  const buffers = bosses.filter(b => b.abil.buff >= 50);
+  if (buffers.length) {
+    const top = Math.max(...buffers.map(b => b.abil.buff)), stats = [...new Set(buffers.flatMap(b => b.abil.buffStats))].join('/');
+    add({ k: 'fam', fam: 'dispel', min: 2, w: top >= 300 ? 3 : 2, why: `${[...new Set(buffers.map(b => b.name))].join(' and ')} buff${buffers.length > 1 ? '' : 's'} ${stats} by up to ${top}%: remove the enemy's buffs.` });
   }
   const ails = [...new Set(bosses.flatMap(b => b.abil.ails))];
   const brk = [...new Set(bosses.flatMap(b => b.abil.breaks))];
@@ -468,8 +568,61 @@ function needsFor(bosses, bonus) {
   add({ k: 'fam', fam: 'lb', min: 1, w: 0.5, why: '' });
   add({ k: 'dmg', w: big ? 3 : 2, why: big ? 'High HP: two strong damage dealers.' : 'Damage dealers finish the fight.' });
   if (bonus.length) add({ k: 'bonus', w: 2, why: 'Event bonus units earn more points or rewards.' });
+  if (hasClears) add({ k: 'clear', w: 1.5, why: 'Units other players cleared it with (the wiki\'s videos), or that its strategy notes name.' });
   for (const n of N) if (!n.why) delete n.why;
   return N;
+}
+
+// a unit name on the wiki -> its ids (all forms with that name; "NV" picks the NV ones)
+function unitIds(name, byName, nv = false) {
+  let ids = byName.get(name.trim().toLowerCase()) || [];
+  if (nv) { const v = ids.filter(x => x.nv); if (v.length) ids = v; } else { const non = ids.filter(x => !x.nvOnly); if (non.length) ids = non; }
+  return ids.map(x => x.id);
+}
+// The "Videos" tables: | user | description | units ("[[A]] x2, [[B]], Friend: [[C]]") | [url YouTube]
+function clearsIn(text, title, byName) {
+  const out = [];
+  const v = text.search(/^==\s*Videos?\s*==\s*$/m);
+  if (v < 0) return out;
+  const end = text.slice(v + 5).search(/^==[^=]/m);
+  const sec = text.slice(v, end >= 0 ? v + 5 + end : text.length);
+  for (const tb of sec.matchAll(/\{\|[^\n]*\n([\s\S]*?)\n\|\}/g)) {
+    const head = (tb[1].match(/^!(.*)$/m)?.[1] || '').split(/!!/).map(h => cleanWiki(h.replace(/^[^|]*\|(?!\|)/, '')).toLowerCase());
+    const ui = head.findIndex(h => h.startsWith('unit')), di = head.findIndex(h => h.startsWith('desc')), li = head.findIndex(h => h.startsWith('link') || h.startsWith('video')), ni = head.findIndex(h => h.startsWith('user'));
+    if (ui < 0) continue;
+    const label = headingBefore(text, tb.index + v).replace(new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-–:]?\\s*`, 'i'), '').replace(/^Videos?$/i, '');
+    for (const row of tb[1].split(/\n\|-[^\n]*/).slice(1)) {
+      const cells = row.split('\n').filter(l => l.startsWith('|')).flatMap(l => l.slice(1).split('||')).map(c => c.trim());
+      const uc = cells[ui] || '';
+      if (!/\[\[/.test(uc)) continue;
+      const [party, friend] = uc.split(/friend\s*:/i);
+      const names = s => [...String(s || '').matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]\s*(?:\(?\s*(NV)\b)?/gi)].map(m => ({ name: m[1].trim(), ids: unitIds(m[1], byName, !!m[2]) }));
+      const url = (cells[li >= 0 ? li : cells.length - 1] || '').match(/\[(https?:\/\/[^\s\]]+)/)?.[1] || null;
+      const c = { units: names(party) };
+      if (!c.units.length) continue;
+      const fr = names(friend)[0];
+      if (fr) c.friend = fr;
+      if (label) c.label = label;
+      if (ni >= 0 && cleanWiki(cells[ni])) c.user = cleanWiki(cells[ni]).slice(0, 40);
+      const desc = cleanWiki(cells[di] || '').replace(/^\|+\s*/, '').replace(/\s*\|\s*/g, ' · ');
+      if (di >= 0 && desc) c.desc = desc.slice(0, 120);
+      if (url && /^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(url)) c.url = url;
+      out.push(c);
+      if (out.length >= 40) return out;
+    }
+  }
+  return out;
+}
+// The "Strategy" section: its bullet lines (cleaned), and the units it links to
+function strategyIn(text, byName) {
+  const m = text.match(/^(=+)\s*Strateg(?:y|ies)\s*\1\s*$/m);
+  if (!m) return { lines: [], units: [] };
+  const rest = text.slice(m.index + m[0].length);
+  const stop = rest.search(new RegExp(`^={2,${m[1].length}}[^=]`, 'm'));
+  const sec = stop >= 0 ? rest.slice(0, stop) : rest;
+  const lines = sec.split('\n').filter(l => /^\*/.test(l)).map(l => ({ d: l.match(/^\*+/)[0].length, t: cleanWiki(l.replace(/^\*+\s*/, '')).replace(/'''?/g, '') })).filter(x => x.t).slice(0, 16).map(x => (x.d > 1 ? '· ' : '') + x.t.slice(0, 300));
+  const units = [...new Set([...sec.matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/g)].flatMap(x => unitIds(x[1], byName)))];
+  return { lines, units };
 }
 
 // "Unit Bonus" tables: names in one row, +N% under each in the next
@@ -511,7 +664,7 @@ async function buildEvents() {
   }
   await fs.mkdir(path.join(DATA, 'team-events'), { recursive: true });
   const rows = {};
-  let bossN = 0, abilN = 0, bonusN = 0;
+  let bossN = 0, abilN = 0, bonusN = 0, clearN = 0;
   for (const [key, r] of Object.entries(ix.rows)) {
     const ev = await readJson(path.join(DATA, 'events', `${key}.json`)).catch(() => null);
     const title = ev?.wikiTitle || r[0];
@@ -524,9 +677,10 @@ async function buildEvents() {
     const groups = [];
     boxes.forEach((b, i) => {
       const next = i + 1 < boxes.length ? boxes[i + 1].start : text.length;
-      const h2 = text.slice(b.end).search(/\n==[^=]/);
-      const stop = Math.min(next, h2 >= 0 ? b.end + h2 : text.length);
-      const abil = templates(text.slice(b.end, stop), 'mstable').map(t => t.body);
+      // the region ends at the next level-2 heading that isn't the boss's own "== Abilities ==", or at Strategy / Tips / Videos
+      const h2m = [...text.slice(b.end).matchAll(/\n(=+)\s*([^=\n]+?)\s*\1\s*(?=\n)/g)].find(h => (h[1].length === 2 && !NOT_A_FIGHT.test(cleanWiki(h[2])) || /^(strategy|tips|notes|videos|references)$/i.test(cleanWiki(h[2]))));
+      const stop = Math.min(next, h2m ? b.end + h2m.index : text.length);
+      const abil = abilitiesIn(text.slice(b.end, stop));
       const boss = bossOf(b.body, abil);
       const label = headingBefore(text, b.start) || 'Boss';
       let g = groups.find(x => x.label === label);
@@ -534,9 +688,12 @@ async function buildEvents() {
       g.bosses.push(boss);
       bossN++; abilN += abil.length;
     });
-    for (const g of groups) g.needs = needsFor(g.bosses, bonus);
+    const clears = clearsIn(text, title, byName), strategy = strategyIn(text, byName);
+    for (const g of groups) g.needs = needsFor(g.bosses, bonus, clears.length + strategy.units.length > 0);
     if (bonus.length) bonusN++;
-    await writeJson(path.join(DATA, 'team-events', `${key}.json`), { key, title: r[0], wiki: title, groups, bonus });
+    if (clears.length) clearN++;
+    await writeJson(path.join(DATA, 'team-events', `${key}.json`), { key, title: r[0], wiki: title, groups, bonus,
+      ...(clears.length ? { clears } : {}), ...(strategy.lines.length ? { strategy: strategy.lines } : {}), ...(strategy.units.length ? { strategyUnits: strategy.units } : {}) });
     const races = [...new Set(groups.flatMap(g => g.bosses.flatMap(b => b.races)))];
     const weak = [...new Set(groups.flatMap(g => g.bosses.flatMap(b => Object.entries(b.res).filter(([, v]) => typeof v === 'number' && v < 0).map(([e]) => e))))];
     rows[key] = [r[0], r[1], r[3], r[5], groups.length, groups.reduce((n, g) => n + g.bosses.length, 0), bonus.length, weak.join(','), races.join(','), groups.map(g => g.label).join('|')];
@@ -545,7 +702,7 @@ async function buildEvents() {
     about: 'Events whose wiki page has boss infoboxes or a Unit Bonus table, read by tools/ffbe-team.mjs.',
     fields: ['title', 'server', 'start', 'banner', 'groups', 'bosses', 'bonus', 'weak', 'races', 'labels'], rows,
   });
-  log(`events: ${Object.keys(rows).length} with boss data, ${bossN} bosses, ${abilN} boss attacks, ${bonusN} with bonus units`);
+  log(`events: ${Object.keys(rows).length} with boss data, ${bossN} bosses, ${abilN} boss attacks, ${bonusN} with bonus units, ${clearN} with clears`);
 }
 
 /* =========================================================

@@ -20,7 +20,7 @@ const LEVEL = l => cfg().levels[l] || 'None';
 const elCfg = id => G.cfg.elements.find(e => e.id === id) || { id, label: id };
 const ailCfg = id => G.cfg.ailments.find(a => a.id === id) || { id, label: id };
 const cap = s => String(s || '').replace(/^./, c => c.toUpperCase());
-const TYPE_FAMS = { DPS: ['pdps', 'mdps'], Tank: ['ptank', 'mtank'], Healer: ['heal'], Mitigator: ['mitig'], Breaker: ['breaks', 'imperil'], Buffer: ['buffs'], Support: ['status', 'raise', 'killers', 'imbue', 'lb', 'mp'] };
+const TYPE_FAMS = { DPS: ['pdps', 'mdps'], Tank: ['ptank', 'mtank'], Healer: ['heal'], Mitigator: ['mitig', 'guard', 'elres'], Breaker: ['breaks', 'imperil'], Buffer: ['buffs'], Support: ['status', 'raise', 'dispel', 'killers', 'imbue', 'lb', 'mp'] };
 const TYPES = Object.keys(TYPE_FAMS);
 const STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
 
@@ -35,10 +35,10 @@ function teamData() {
     const kv = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(x => { const [k, v] = x.split(':'); return [k, +v]; }));
     const list = s => (s || '').split(',').filter(Boolean);
     const decode = r => {
-      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM] = r;
+      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl] = r;
       const lv = {};
       FAM.forEach((f, i) => (lv[f] = +levels[i] || 0));
-      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM) };
+      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl) };
     };
     const cache = new Map();
     const profiles = id => {
@@ -47,7 +47,7 @@ function teamData() {
     };
     // the best five of each stat in the game, for the stat bars
     const best5 = STATS.map((s, i) => Object.keys(tu.rows).map(id => { const p = profiles(id); return p[p.length - 1].stats?.[i] || 0; }).sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0));
-    return { tu, ui, profiles, best5, anim: tu.anim || {}, foot: tu.foot || {}, shift: new Set(tu.shift || []) };
+    return { tu, ui, profiles, best5, anim: tu.anim || {}, foot: tu.foot || {}, shift: new Set(tu.shift || []), est: tu.est || {} };
   }));
 }
 // a box copy -> the profile tier it uses ('7', 'NV2', 'all')
@@ -79,14 +79,18 @@ const typePill = t => h('span.ttype', { 'data-tone': cfg().types[t]?.tone || 'st
 /* =========================================================
    Scoring: how well a party meets a list of needs
    ========================================================= */
-// ctx: { weak: Set, resist: Set, races: [], bonus: Map(id -> pct) }
+// ctx: { weak: Set, resist: Set, races: [], bonus: Map(id -> pct), clear: Map(id -> how many clears used it) }
 function ctxOf(needs, ev) {
   const weak = new Set(needs.filter(n => n.k === 'el').map(n => n.el));
   const resist = new Set(needs.filter(n => n.k === 'avoid').map(n => n.el));
   const races = needs.filter(n => n.k === 'race').flatMap(n => n.races);
   const bonus = new Map();
   for (const b of ev?.bonus || []) for (const id of b.ids) bonus.set(id, Math.max(bonus.get(id) || 0, b.pct));
-  return { weak, resist, races, bonus };
+  // units in the wiki's clear videos (party or friend), and half a clear for each unit the strategy notes name
+  const clear = new Map();
+  for (const cl of ev?.clears || []) for (const x of [...cl.units, ...(cl.friend ? [cl.friend] : [])]) for (const id of x.ids) clear.set(id, (clear.get(id) || 0) + 1);
+  for (const id of ev?.strategyUnits || []) clear.set(id, (clear.get(id) || 0) + 0.5);
+  return { weak, resist, races, bonus, clear };
 }
 function dmgOf(m, c) {
   const f = els => (!els.length ? 1 : els.some(e => c.weak.has(e)) ? 1.2 : c.resist.size && els.every(e => c.resist.has(e)) ? 0.6 : 1);
@@ -120,6 +124,25 @@ function meet(n, ms, c) {
     let s = party.length ? (Math.max(...party.flatMap(m => n.races.map(r => m.p.kil[r] || 0))) >= 50 ? 1 : 0.7) : 0;
     if (own.length) s = Math.max(s, 0.8);
     return { s, by: [...new Set([...party, ...own])] };
+  }
+  if (n.k === 'neutral') {
+    // damage that lands on a boss resisting most elements: no element, or one it doesn't resist
+    const ok = els => !els.length || els.some(e => !c.resist.has(e));
+    const d = ms.map(m => [m, Math.max(ok(m.p.elsP) ? m.p.powP : 0, ok(m.p.elsM) ? m.p.powM : 0)]).filter(([, v]) => v >= 25).sort((a, b) => b[1] - a[1]);
+    return { s: d.length ? Math.min(1, d[0][1] / 70) : 0, by: d.slice(0, 3).map(([m]) => m) };
+  }
+  if (n.k === 'reflect') {
+    // physical attacks are never reflected; spells count when they ignore reflect
+    const d = ms.map(m => [m, Math.max(m.p.powP, (m.p.lv.noreflect || 0) >= 2 ? m.p.powM * (m.p.lv.noreflect >= 3 ? 1 : 0.7) : 0)]).filter(([, v]) => v >= 25).sort((a, b) => b[1] - a[1]);
+    return { s: d.length ? Math.min(1, d[0][1] / 70) : 0, by: d.slice(0, 3).map(([m]) => m) };
+  }
+  if (n.k === 'resel') {
+    const by = ms.filter(m => m.p.resEl?.[n.el]).sort((a, b) => b.p.resEl[n.el] - a.p.resEl[n.el]);
+    return { s: by.length ? Math.min(1, by[0].p.resEl[n.el] / 70) : 0, by };
+  }
+  if (n.k === 'clear') {
+    const by = ms.filter(m => c.clear.has(m.id));
+    return { s: Math.min(1, by.reduce((a, m) => a + Math.min(1, c.clear.get(m.id)), 0) / 3), by };
   }
   if (n.k === 'bonus') {
     const by = ms.filter(m => c.bonus.has(m.id));
@@ -269,9 +292,11 @@ export async function teamView() {
   const FORM_GL = { '7': '2018-03-29', NV: '2020-08-20' };
   const formOut = (t, cut) => !cut || cut.jp || !(FORM_GL[String(t).startsWith('NV') ? 'NV' : t] > cut.date);
   // A Neo Vision entry carries the date its original unit came out (NV Jake: 2017), so it also waits for Neo Vision.
-  // A unit with no recorded date counts as out (mostly story and reward units).
+  // A unit with no recorded date (mostly event rewards) uses the build's estimate from its compendium number, on the
+  // Global clock (a year later than Japan); with no estimate either, it counts as out.
+  const estOut = (m, cut) => { const e = D.est[m.id]; if (!e) return true; return (cut.jp ? `${+e.slice(0, 4) - 1}${e.slice(4)}` : e) <= cut.date; };
   const unitOut = (m, cut) => !cut || ((m.u.rarity !== 'NV' || formOut('NV', cut))
-    && (!m.u.released && !m.u.releasedJp ? true : !!releaseOf(m.u, cut.jp) && releaseOf(m.u, cut.jp) <= cut.date));
+    && (!m.u.released && !m.u.releasedJp ? estOut(m, cut) : !!releaseOf(m.u, cut.jp) && releaseOf(m.u, cut.jp) <= cut.date));
   const tiersOf = id => [...new Set(D.profiles(id).flatMap(p => p.tiers))];
   // some old units only have their NV form in the data: if none of its forms was out yet, the unit still counts
   const outBy = (m, cut = cutoff()) => unitOut(m, cut) && (formOut(m.tier, cut) || !tiersOf(m.id).some(t => formOut(t, cut)));
@@ -550,6 +575,8 @@ export async function teamView() {
       h('h3.sub', 'Recommended units'),
       recUnits(needs, c),
       EV.bonus?.length ? [h('h3.sub', 'Event bonus units'), bonusList(EV.bonus)] : null,
+      EV.clears?.length ? [h('h3.sub', `Clears by other players (${EV.clears.length})`), clearsList(EV.clears)] : null,
+      EV.strategy?.length ? h('details.tstrat', h('summary', 'Strategy notes from the wiki'), h('ul.small', EV.strategy.map(t => h('li', { class: t.startsWith('· ') ? 'sub' : null }, t.replace(/^· /, '')))), strategyUnits()) : null,
       h('p.fine', 'Boss data from the event\'s wiki page. The wiki does not list every attack, and the game may have changed a fight later: treat this as a starting point.'));
   }
   async function drawEventPicker() {
@@ -592,7 +619,7 @@ export async function teamView() {
         h('div.tbl-wrap', h('table.tbl', h('thead', h('tr', ['Name', 'Effect', 'Target', 'Type', 'Element'].map(x => h('th', { scope: 'col' }, x)))),
           h('tbody', a.list.map(r => h('tr', h('th', { scope: 'row' }, r[0]), h('td', r[1]), h('td', r[2]), h('td', r[3]), h('td', r[4]))))))) : null);
   }
-  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k);
+  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k);
   function bringRows(needs, c, ms) {
     const sorted = [...needs].sort((a, b) => b.w - a.w);
     return h('ul.tbring', sorted.map(n => {
@@ -601,7 +628,7 @@ export async function teamView() {
       const word = { have: 'Covered', part: 'Partly', gap: n.k === 'avoid' ? 'Check' : 'Missing', note: 'Fine', open: 'Needed' }[state];
       return h('li.tbring-r', { 'data-s': state },
         h('span.tbring-m', { 'aria-hidden': 'true' }),
-        h('div', h('p.tbring-t', n.k === 'fam' ? famIcon(fam(n.fam)) : n.k === 'el' || n.k === 'avoid' ? img(elCfg(n.el).icon, '', { w: 20, h: 20, cls: 'elic' }) : null, h('b', needLabel(n)), h('span.tbring-w', word)),
+        h('div', h('p.tbring-t', n.k === 'fam' ? famIcon(fam(n.fam)) : n.k === 'el' || n.k === 'avoid' || n.k === 'resel' ? img(elCfg(n.el).icon, '', { w: 20, h: 20, cls: 'elic' }) : null, h('b', needLabel(n)), h('span.tbring-w', word)),
           n.why ? h('p.tbring-why', n.why) : null,
           ms.length && r.by.length ? h('p.tbring-by', h('span.dim', n.k === 'avoid' ? 'Only hits resisted elements: ' : 'In this party: '), r.by.map(m => m.name).join(', ')) : null,
           ms.length && !r.by.length && n.k !== 'avoid' ? h('p.tbring-by.dim', 'Nobody in this party brings it.') : null));
@@ -612,7 +639,8 @@ export async function teamView() {
     const w = Object.fromEntries(TYPES.map(t => [t, 0]));
     for (const n of needs) {
       if (n.k === 'fam') w[fam(n.fam).type] += n.w;
-      else if (n.k === 'dmg' || n.k === 'el' || n.k === 'race') w.DPS += n.w;
+      else if (n.k === 'dmg' || n.k === 'el' || n.k === 'race' || n.k === 'neutral' || n.k === 'reflect') w.DPS += n.w;
+      else if (n.k === 'resel') w.Mitigator += n.w;
     }
     const sup = TYPES.filter(t => t !== 'DPS').sort((a, b) => w[b] - w[a]).slice(0, 3);
     const els = needs.filter(n => n.k === 'el').map(n => elCfg(n.el).label);
@@ -649,6 +677,30 @@ export async function teamView() {
   }
   function recTile(m, mine) {
     return h('a.trec-u', { href: `#/unit/${m.id}`, title: `${m.name} ${tierLabel(m.tier)}` }, img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('span.trec-n', m.name), mine ? h('span.tp-mine', 'In box') : null);
+  }
+  // the wiki's clear videos: who used which units, with the friend and a link to the video
+  function clearTile(x, own, friend) {
+    const u = x.ids.map(id => D.ui.byId.get(id)).find(Boolean);
+    const mine = x.ids.some(id => own.has(id)), res = st.noRes && x.ids.some(id => reserves().has(id));
+    return h(u ? 'a.tcl-u' : 'span.tcl-u', { ...(u ? { href: `#/unit/${u.id}` } : {}), title: x.name + (friend ? ' (friend)' : '') },
+      u ? img(u.icon, '', { w: 56, h: 38, cls: 'uic' }) : h('span.ph-ic', { 'aria-hidden': 'true' }), h('span.trec-n', x.name),
+      friend ? h('span.tcl-f', 'Friend') : null, mine ? h('span.tp-mine', res ? 'Reserve' : 'In box') : null);
+  }
+  function clearsList(list) {
+    const own = new Set(Object.keys(readBox().units));
+    const shown = list.slice(0, 6);
+    const row = cl => h('li.tcl',
+      h('p.tcl-h', cl.label ? h('b', cl.label, ' · ') : null, h('span', cl.desc || 'Clear'), cl.user ? h('span.dim', ` · ${cl.user}`) : null,
+        cl.url ? [' · ', h('a', { href: cl.url, target: '_blank', rel: 'noopener noreferrer' }, 'Video')] : null),
+      h('div.tcl-row', cl.units.map(x => clearTile(x, own)), cl.friend ? clearTile(cl.friend, own, true) : null));
+    const ul = h('ul.tcls', shown.map(row));
+    const more = list.length > shown.length ? h('button.more-btn', { type: 'button', onclick() { ul.append(...list.slice(shown.length).map(row)); more.remove(); } }, `Show ${list.length - shown.length} more`) : null;
+    return h('div', ul, more, h('p.fine', 'From the event\'s wiki page. Auto-pick gives a small bonus to units used in these clears (and named in the strategy notes); a unit in your box is marked.'));
+  }
+  function strategyUnits() {
+    const own = new Set(Object.keys(readBox().units));
+    const us = [...new Set(EV.strategyUnits || [])].map(id => D.ui.byId.get(id)).filter(Boolean);
+    return us.length ? h('div', h('p.small.dim', 'Units the notes name:'), h('div.trec-row', us.slice(0, 24).map(u => h('a.trec-u', { href: `#/unit/${u.id}` }, img(u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('span.trec-n', u.name), own.has(u.id) ? h('span.tp-mine', 'In box') : null)))) : null;
   }
   function bonusList(list) {
     const own = new Set(Object.keys(readBox().units));
@@ -724,6 +776,9 @@ export async function teamView() {
     for (const n of needs) {
       const r = meet(n, ms, c);
       if (n.k === 'el' && r.s < 0.5) out.push(`Little ${elCfg(n.el).label.toLowerCase()} damage, which this boss is weak to.`);
+      if (n.k === 'neutral' && r.s < 0.5) out.push('Little damage gets through: this boss resists most elements, so bring non-elemental hitters and weapons with no element.');
+      if (n.k === 'reflect' && r.s < 0.5) out.push('Spells get reflected: bring physical hitters, or spells that ignore reflect.');
+      if (n.k === 'resel' && !r.by.length) out.push(`Nothing resists ${elCfg(n.el).label.toLowerCase()}, which many of its attacks are.`);
       if (n.k === 'avoid' && r.by.length) out.push(`${r.by.map(m => m.name).join(', ')} only hit${r.by.length > 1 ? '' : 's'} with elements this boss resists.`);
       if (n.k === 'fam' && n.ails && !n.ails.every(a => ms.some(m => m.p.ails.includes(a)))) out.push(`Nothing cures or blocks ${n.ails.filter(a => !ms.some(m => m.p.ails.includes(a))).join(', ')}.`);
     }
@@ -751,8 +806,12 @@ export async function teamView() {
         else if (n.k === 'el') bits.push(`${elCfg(n.el).label} damage`);
         else if (n.k === 'race') bits.push(`killers vs ${n.races.join(', ')}`);
         else if (n.k === 'dmg') bits.push(`damage (power ${Math.round(dmgOf(m, c))})`);
+        else if (n.k === 'neutral') bits.push('non-elemental damage');
+        else if (n.k === 'reflect') bits.push('damage past reflect');
+        else if (n.k === 'resel') bits.push(`${elCfg(n.el).label.toLowerCase()} resistance ${m.p.resEl?.[n.el] || 0}%`);
       }
       if (c.bonus.has(m.id)) bits.push(`an event bonus of +${c.bonus.get(m.id)}%`);
+      if (c.clear.get(m.id) >= 1) bits.push(`a place in ${Math.floor(c.clear.get(m.id))} of the wiki's clears`);
       return h('li.twhy-r',
         img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }),
         h('div', h('p.twhy-t', h('b', m.name), h('span.dim', ` ${tierLabel(m.tier)}${m.friend ? ' · friend' : ''}`), h('span.twhy-pts', adds > 0 ? `+${adds}% fit` : 'adds little')),

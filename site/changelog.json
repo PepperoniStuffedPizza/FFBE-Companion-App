@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.10",
+    "date": "2026-12-09",
+    "changes": [
+      "Team Builder: an event now lists the wiki's clear videos (the units, friend unit and a link to each video) and its strategy notes, and auto-pick leans toward the units players cleared it with.",
+      "Team Builder: boss abilities are read from more of the wiki's layouts, so far more events get needs from the bosses' real attacks.",
+      "Team Builder: new needs and jobs: removing boss buffs, DEF / SPR buffs, element resistance, damage that gets past reflect, and non-elemental damage for bosses that resist most elements.",
+      "Team Builder: units with no recorded release date get an estimated one, so the event date filter leaves out more units that were not out yet."
+    ]
+  },
+  {
     "version": "1.0.9",
     "date": "2026-12-08",
     "changes": [

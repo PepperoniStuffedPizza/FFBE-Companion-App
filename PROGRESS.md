@@ -354,3 +354,13 @@ docker exec ffbe-companion nginx -s reload
 - [x] Checks (Playwright, 80-unit test box, Akademeia 2018 GL, a 2023 JP event, goal mode): no unit or form released after the event and no reserve picked, picker counts, reserve toggles in both places, switches off restore the old picks; 0 page errors.
 - Limits: Japan's own 7★ and NV dates are not in the data, so Japan events only check unit release dates. The game save has no reserve field the reader keeps, so reserves are marked by hand.
 - Built and signed the first fork APK (v1.0.7 build 8) with a new release key kept outside the repository; merged upstream v1.0.7 and v1.0.8 before releasing this as v1.0.9.
+
+## Phase 29: clears and strategy from the wiki, better boss reading, new jobs, estimated dates v1.0.10 (2026-12-09)
+- [x] Asked: why auto-pick ignores the units in the wiki's clear videos (e.g. The Ambitious Engineer and the Darkening Cloud); then "do the best you can".
+- [x] `ffbe-team.mjs events`: abilities read from mstable templates, Name/Effect wikitables (empty placeholder rows skipped) and `'''Name:''' effect` bullets; attack-section headings (Abilities, Preemptive, Strategy…) no longer count as fights. 5,169 → 5,888 attacks; fights with none read 479 → 381 (the rest are empty tables on the wiki).
+- [x] Event files gain `clears` (Videos tables: label, player, notes, units, friend, YouTube URL; 400 events have some), `strategy` and `strategyUnits`.
+- [x] Needs: `neutral`, `reflect`, `resel`, `guard`, `dispel`, `clear`; per-element avoid rows only when bosses resist under 4 elements and not for an element another boss is weak to; magic tank weighted down when magic is mostly party-wide.
+- [x] New families (appended, so old digit positions hold): dispel, guard, elres, noreflect; per-unit element resistance `resEl`. Undated units get `est` dates (235).
+- [x] Page: "Clears by other players (N)" (6 shown, Show more), strategy notes, why-text "a place in N of the wiki's clears".
+- [x] Checks: Playwright on the event, date filter on/off: picks include clear units (Delita, Wilhelm, Zargabaath, Rosa…), no page errors.
+- Limits: break type isn't split by stat; estimates are approximate; Rikku's water resistance on the wiki isn't in her unit data.

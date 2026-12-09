@@ -620,6 +620,34 @@
         "icon": "assets/icons/cdn-item_1003.png",
         "why": "Restores the party's MP for long fights.",
         "gap": "No MP restore."
+      },
+      {
+        "id": "dispel",
+        "label": "Remove enemy buffs",
+        "type": "Support",
+        "why": "Strips the enemy's own buffs (Protect, Shell, Bravery…). Some bosses make themselves or each other nearly unhittable until it is used.",
+        "gap": "Nothing removes the enemy's buffs."
+      },
+      {
+        "id": "guard",
+        "label": "DEF / SPR buffs",
+        "type": "Mitigator",
+        "why": "Party DEF and SPR buffs: physical and magic hits do less damage. Before mitigation was common, they were the main defence.",
+        "gap": "No party DEF/SPR buff."
+      },
+      {
+        "id": "elres",
+        "label": "Element resistance",
+        "type": "Mitigator",
+        "why": "Party resistance to an element: an attack of that element does less, or nothing at 100%.",
+        "gap": "No element resistance buff."
+      },
+      {
+        "id": "noreflect",
+        "label": "Ignores reflect",
+        "type": "Support",
+        "why": "Spells that still hit when the enemy reflects magic. Physical attacks are never reflected.",
+        "gap": "No damage that gets past reflect."
       }
     ],
     "goals": [
@@ -841,8 +869,10 @@
       "Levels: Light, Solid, Strong. For example mitigation of 30% or more is Solid and 50% or more Strong; party ATK/MAG buffs of 100% are Solid and 200% Strong; breaks of 55% are Solid and 75% Strong; a full physical cover is Strong.",
       "Damage power (0–100) blends the strongest damage skill times casts a turn (45%), when the unit came out (40%: power crept up over the years) and whether the wiki lists damage as its job (15 points). Chain boosts, gear and espers are not counted, so it is a rough guide, not a ranking.",
       "An event's needs come from its wiki page: the boss infobox (race, element and status resistances, break notes, HP) and the boss's listed attacks (physical or magic, single or party-wide, ailments, dispels, instant KO). Events without listed attacks get a general set of needs.",
+      "An event's needs also read the wiki's ability lists in any layout (tables and bullet lists), boss buffs that should be removed, reflect, the elements bosses hit with (for element resistance), and whether bosses resist most elements (then non-elemental damage is asked for instead of one row per element).",
+      "Clears by other players: the units in the wiki's clear videos for the event count as a need, so auto-pick leans toward them and units named in the strategy notes. The videos are listed under the event with their units and friend unit.",
       "Auto-pick tries every unit in your box for each slot, keeps the best, then swaps slots until no single swap helps. It never puts two units with the same name in one party. The friend slot is filled from every unit in the game.",
-      "Leave out: units you mark as reserves (tap a unit in My Box, or a slot here) are skipped by auto-pick and the picker. For an event, units that were not out yet on its start date on its server are skipped too, and older units come at the best form they had then (on Global, 7★ from March 2018 and Neo Vision from August 2020). Units with no recorded release date count as out."
+      "Leave out: units you mark as reserves (tap a unit in My Box, or a slot here) are skipped by auto-pick and the picker. For an event, units that were not out yet on its start date on its server are skipped too, and older units come at the best form they had then (on Global, 7★ from March 2018 and Neo Vision from August 2020). Units with no recorded release date get an estimate from the units next to them in the compendium (or an earlier version with the same name)."
     ]
   },
   "save": {
