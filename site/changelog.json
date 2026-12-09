@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.13",
+    "date": "2026-12-09",
+    "changes": [
+      "Team Builder: back to v1.0.11's Recommended units: each unit's rarity always shows (its top form, or with the event date limit on, the best rarity it had by then)."
+    ]
+  },
+  {
     "version": "1.0.12",
     "date": "2026-12-09",
     "changes": [

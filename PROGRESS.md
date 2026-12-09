@@ -372,3 +372,6 @@ docker exec ffbe-companion nginx -s reload
 
 ## Phase 31: rarity on recommended units only with the date limit v1.0.12 (2026-12-09)
 - [x] Asked: ignore the rarity change when "units not out by release date" is unchecked. With `od=0` the tiles, "Best in your box" names and footer are as before v1.0.11.
+
+## Phase 32: v1.0.12 reverted v1.0.13 (2026-12-09)
+- [x] Asked: revert the last change. Recommended units show rarity again whether or not the date limit is on (as in v1.0.11). Released as v1.0.13 so the APK installs over v1.0.12.
