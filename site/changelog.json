@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.12",
+    "date": "2026-12-09",
+    "changes": [
+      "Team Builder: the rarity on Recommended units only shows while \"Leave out: units not out by the event\" is on; with it off, the tiles look as they did before."
+    ]
+  },
+  {
     "version": "1.0.11",
     "date": "2026-12-09",
     "changes": [

@@ -671,16 +671,16 @@ export async function teamView() {
       groups.push(h('div.trec',
         h('p.trec-h', typePill(t), h('span.small.dim', t === 'DPS' ? ' strongest for this fight' : ` for ${weighed(t).map(n => fam(n.fam).label.toLowerCase()).join(', ')}`)),
         h('div.trec-row', top.slice(0, 8).map(([m]) => recTile(m, own.has(m.id)))),
-        mine.length ? h('p.small', h('span.dim', 'Best in your box: '), mine.map(([m]) => `${m.name} ${tierLabel(m.tier)}`.trim()).join(', ')) : h('p.small.dim', 'None of these in your box yet.')));
+        mine.length ? h('p.small', h('span.dim', 'Best in your box: '), mine.map(([m]) => cut ? `${m.name} ${tierLabel(m.tier)}`.trim() : m.name).join(', ')) : h('p.small.dim', 'None of these in your box yet.')));
     }
-    return h('div.trecs', groups, h('p.fine', `Ranked from every unit in the game${cut ? ` out by ${fmt.date(cut.date, true)}` : ''}, each at ${cut ? 'the best rarity it had by then' : 'its top form'} (shown under its name). Units in your box are marked${res.size ? '; your reserves are not counted as yours' : ''}.`));
+    return h('div.trecs', groups, h('p.fine', `Ranked from every unit in the game${cut ? ` out by ${fmt.date(cut.date, true)}` : ''}${cut ? ', each at the best rarity it had by then (shown under its name)' : ' at its top form'}. Units in your box are marked${res.size ? '; your reserves are not counted as yours' : ''}.`));
   }
-  // the tile shows the rarity the unit is ranked at: its top form, or with the date limit on, its best form out by the event
+  // with the date limit on, the tile shows the rarity the unit is ranked at: its best form out by the event
   function recTile(m, mine, cut = cutoff()) {
     const t = tierLabel(m.tier) || m.u.rarity || '', top = tierLabel(tiersOf(m.id).at(-1));
     const capped = cut && top && t !== top;
     return h('a.trec-u', { href: `#/unit/${m.id}`, title: `${m.name} ${t}${capped ? ` (best form out by ${fmt.date(cut.date, true)}; later ${top})` : ''}` },
-      img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('span.trec-n', m.name), t ? h('span.trec-t', { 'data-tier': m.tier }, t) : null, mine ? h('span.tp-mine', 'In box') : null);
+      img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }), h('span.trec-n', m.name), cut && t ? h('span.trec-t', { 'data-tier': m.tier }, t) : null, mine ? h('span.tp-mine', 'In box') : null);
   }
   // the wiki's clear videos: who used which units, with the friend and a link to the video
   function clearTile(x, own, friend) {

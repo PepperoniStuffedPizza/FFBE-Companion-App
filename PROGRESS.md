@@ -369,3 +369,6 @@ docker exec ffbe-companion nginx -s reload
 - [x] Asked: show the rarity on Recommended units, as available by the content's release date.
 - [x] `recTile` shows the tier under the name (gold, NV in blue); with the date limit on it is the best form out by the event start, and the tooltip names the later top form. "Best in your box" names carry the tier too.
 - [x] Checked on The Ambitious Engineer and the Darkening Cloud: date on gives 6★/5★/4★ (Delita 6★, later NV EX3; Ramza 6★, later 7★), date off gives NV EX3; no page errors.
+
+## Phase 31: rarity on recommended units only with the date limit v1.0.12 (2026-12-09)
+- [x] Asked: ignore the rarity change when "units not out by release date" is unchecked. With `od=0` the tiles, "Best in your box" names and footer are as before v1.0.11.
