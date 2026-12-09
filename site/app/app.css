@@ -1079,6 +1079,8 @@ dialog.boxdlg::backdrop { background: rgba(2, 4, 14, .7); }
   background: rgba(3, 6, 20, .4); border: 1px solid var(--line); }
 .trec-u .uic { width: 56px; height: 38px; }
 .trec-n { font: 600 11.5px/1.15 var(--f-ui); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.trec-t { font: 700 10.5px/1.3 var(--f-ui); color: var(--gold); letter-spacing: .02em; }
+.trec-t[data-tier^="NV"] { color: var(--t-blue, #7fb4ff); }
 .tp-mine { display: inline-block; padding: 0 5px; border-radius: 3px; font: 700 10px/1.5 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: #06220f; background: var(--t-green); }
 .trec-u .tp-mine { position: absolute; top: 3px; right: 3px; }
 .tp-pct { font: 800 12px var(--f-ui); color: var(--gold); }

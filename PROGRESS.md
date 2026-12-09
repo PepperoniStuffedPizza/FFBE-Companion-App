@@ -364,3 +364,8 @@ docker exec ffbe-companion nginx -s reload
 - [x] Page: "Clears by other players (N)" (6 shown, Show more), strategy notes, why-text "a place in N of the wiki's clears".
 - [x] Checks: Playwright on the event, date filter on/off: picks include clear units (Delita, Wilhelm, Zargabaath, Rosa…), no page errors.
 - Limits: break type isn't split by stat; estimates are approximate; Rikku's water resistance on the wiki isn't in her unit data.
+
+## Phase 30: rarity on recommended units v1.0.11 (2026-12-09)
+- [x] Asked: show the rarity on Recommended units, as available by the content's release date.
+- [x] `recTile` shows the tier under the name (gold, NV in blue); with the date limit on it is the best form out by the event start, and the tooltip names the later top form. "Best in your box" names carry the tier too.
+- [x] Checked on The Ambitious Engineer and the Darkening Cloud: date on gives 6★/5★/4★ (Delita 6★, later NV EX3; Ramza 6★, later 7★), date off gives NV EX3; no page errors.
