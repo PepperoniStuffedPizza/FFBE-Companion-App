@@ -4,8 +4,11 @@
 //   reserve: { uid: 1 } } (units the reader keeps in reserve: the Team Builder can leave them out)
 // Copies filled from a game save carry s: 1, and saveVcs holds the vision-card counts it added, so importing a
 // newer save replaces exactly those and keeps whatever was added by hand.
-import { G, load, rows, h, img, fmt, store, toast, search, ask } from './core.js';
-import { why, pill, quick, filterPanel, section } from './views.js';
+// Each copy can also carry its own details (shown and edited on #/box/<uid>, boxunit.js): lv (absent = the form's
+// max level), pots and doors ([HP, MP, ATK, DEF, MAG, SPR]), lb, eq ({ slot 1-6: equipment id }), mat ([materia ids]),
+// and from a save its fid (exact form id) and iid (the save's copy id).
+import { G, load, rows, h, img, fmt, store, toast, search, ask, cmp } from './core.js';
+import { why, quick, filterSheet, section } from './views.js';
 import { isOffline, scoped } from './offline.js';
 
 // one box per side: "box" (Official) and "offline.box" (Exvius Offline, where a save import fills it)
@@ -26,9 +29,18 @@ export function setReserve(id, on) {
 }
 
 // units: [{ uid, f, ex? }] one per copy; vcs: { id: copies }. Returns what changed.
-export function fillFromSave(units, vcs) {
+export function fillFromSave(units, vcs, prevOwned = null) {
   const b = readBox();
   const now = Date.now();
+  // a refresh (prevOwned: what the save gave last time): a save copy whose details were changed by hand in My Box
+  // keeps each changed detail; everything else, and which unit it belongs to, comes from the new read. Copies are
+  // matched by their own id in the save (iid).
+  const before = new Map(), orig = new Map();
+  if (prevOwned) {
+    for (const list of Object.values(b.units)) for (const c of list) if (c.s && c.iid) before.set(c.iid, c);
+    for (const o of prevOwned) if (o.iid) orig.set(o.iid, saveCopy(o));
+  }
+  const same = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
   for (const [id, list] of Object.entries(b.units)) {
     const keep = list.filter(c => !c.s);
     if (keep.length) b.units[id] = keep; else { delete b.units[id]; delete b.added[`u:${id}`]; }
@@ -38,8 +50,8 @@ export function fillFromSave(units, vcs) {
     if (left > 0) b.vcs[id] = left; else { delete b.vcs[id]; delete b.added[`v:${id}`]; }
   }
   for (const c of units) {
-    const copy = { f: c.f, s: 1 };
-    if (c.ex) copy.ex = c.ex;
+    const copy = saveCopy(c), was = c.iid && before.get(c.iid), o = c.iid && orig.get(c.iid);
+    if (was && o) for (const k of new Set([...Object.keys(was), ...Object.keys(o)])) if (k !== 's' && !same(was[k], o[k])) { if (was[k] === undefined) delete copy[k]; else copy[k] = was[k]; }
     (b.units[c.uid] ??= []).push(copy);
     b.added[`u:${c.uid}`] ??= now;
   }
@@ -50,6 +62,31 @@ export function fillFromSave(units, vcs) {
 }
 // take the save's copies back out of the box (hand-added ones stay)
 export function clearSaveCopies() { return fillFromSave([], {}); }
+
+// a box copy from one of the save's copies (the account's "owned" list): its star, EX and its own details
+function saveCopy(c) {
+  const copy = { f: c.f, s: 1 };
+  if (c.ex) copy.ex = c.ex;
+  for (const k of ['fid', 'iid', 'lv', 'lb', 'pots', 'doors', 'eq', 'mat']) if (c[k] != null && c[k] !== 0) copy[k] = Array.isArray(c[k]) ? [...c[k]] : typeof c[k] === 'object' ? { ...c[k] } : c[k];
+  return copy;
+}
+// Boxes filled before copies kept their details: give each save copy the details of the save's copy at the same
+// place (both lists come from the save's roster in the same order). Changes nothing if the counts don't line up.
+export function upgradeSaveCopies(owned) {
+  if (!owned?.length) return false;
+  const b = readBox();
+  const byUnit = new Map();
+  for (const o of owned) (byUnit.get(o.uid) || byUnit.set(o.uid, []).get(o.uid)).push(o);
+  let changed = false;
+  for (const [uid, list] of Object.entries(b.units)) {
+    const mine = list.filter(c => c.s && c.lv == null && !c.iid);
+    const theirs = byUnit.get(uid) || [];
+    if (!mine.length || mine.length !== theirs.length) continue;
+    mine.forEach((c, i) => { if (theirs[i].f !== c.f) return; Object.assign(c, saveCopy(theirs[i]), c.ex ? { ex: c.ex } : {}); changed = true; });
+  }
+  if (changed) writeBox(b);
+  return changed;
+}
 
 /* ---------- forms a unit can be held at ---------- */
 // base..max stars; NV-capable units add NV and NV+ (NV copies also carry an EX level 0-3)
@@ -63,7 +100,7 @@ export function formsFor(base, max) {
   for (let r = n(base); r <= top; r++) out.push(`${r}★`);
   return nv ? [...out, 'NV', 'NV+'] : out;
 }
-const isNV = f => f === 'NV' || f === 'NV+';
+export const isNV = f => f === 'NV' || f === 'NV+';
 const RANK = { 'NV+': 9, NV: 8, '7★': 7, '6★': 6, '5★': 5, '4★': 4, '3★': 3 };
 export const formLabel = c => (isNV(c.f) ? `${c.f}${c.ex ? ` EX${c.ex}` : ''}` : c.f);
 export const bestForm = list => [...(list || [])].sort((a, b) => (RANK[b.f] || 0) - (RANK[a.f] || 0) || (b.ex || 0) - (a.ex || 0))[0] || null;
@@ -76,12 +113,33 @@ export function summary(list) {
 
 /* ---------- a box file from someone's Export: untrusted, so only known ids, forms and sane numbers are kept ---------- */
 const BOX_FORMS = new Set(['1★', '2★', '3★', '4★', '5★', '6★', '7★', 'NV', 'NV+']);
+// a copy's own details from a file: whole numbers in range and digit-only ids, nothing else
+const DIGITS = /^\d{1,12}$/;
+function cleanDetails(c) {
+  const out = {};
+  const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+  if (int(c.lv, 1, 999) != null) out.lv = c.lv;
+  if (int(c.lb, 1, 99) != null) out.lb = c.lb;
+  for (const k of ['pots', 'doors']) if (Array.isArray(c[k]) && c[k].length === 6 && c[k].every(v => int(v, 0, 99999) != null) && c[k].some(Boolean)) out[k] = [...c[k]];
+  if (c.eq && typeof c.eq === 'object' && !Array.isArray(c.eq)) {
+    const eq = {};
+    for (const [k, v] of Object.entries(c.eq)) if (/^[1-6]$/.test(k) && typeof v === 'string' && DIGITS.test(v)) eq[k] = v;
+    if (Object.keys(eq).length) out.eq = eq;
+  }
+  if (Array.isArray(c.mat)) {
+    const mat = c.mat.slice(0, 6).map(v => (typeof v === 'string' && DIGITS.test(v) ? v : ''));
+    while (mat.length && !mat.at(-1)) mat.pop();
+    if (mat.length) out.mat = mat;
+  }
+  if (typeof c.fid === 'string' && DIGITS.test(c.fid)) out.fid = c.fid;
+  return out;
+}
 function cleanBoxFile(d, units, vcs) {
   if (!d || typeof d !== 'object' || d.v !== 1 || !d.units || typeof d.units !== 'object' || Array.isArray(d.units)) throw new Error('this is not a My Box export');
   const out = { units: {}, vcs: {}, added: {}, reserve: {} };
   for (const [id, list] of Object.entries(d.units).slice(0, 20000)) {
     if (!/^\d{1,12}$/.test(id) || !units.has(id) || !Array.isArray(list)) continue;
-    const copies = list.slice(0, 200).filter(c => c && BOX_FORMS.has(c.f)).map(c => ({ f: c.f, ...(Number.isInteger(c.ex) && c.ex >= 1 && c.ex <= 3 && (c.f === 'NV' || c.f === 'NV+') ? { ex: c.ex } : {}) }));
+    const copies = list.slice(0, 200).filter(c => c && BOX_FORMS.has(c.f)).map(c => ({ f: c.f, ...(Number.isInteger(c.ex) && c.ex >= 1 && c.ex <= 3 && (c.f === 'NV' || c.f === 'NV+') ? { ex: c.ex } : {}), ...cleanDetails(c) }));
     if (copies.length) { out.units[id] = copies; out.added[`u:${id}`] = Number.isFinite(d.added?.[`u:${id}`]) ? d.added[`u:${id}`] : Date.now(); }
   }
   for (const [id, n] of Object.entries(d.vcs && typeof d.vcs === 'object' ? d.vcs : {}).slice(0, 20000)) {
@@ -110,7 +168,8 @@ export function openUnitEditor(u, onDone) {
       h('div.copy-forms', { role: 'group', 'aria-label': `Copy ${i + 1} rarity` }, forms.map(f => h('button.chip.sm', { type: 'button', 'aria-pressed': String(c.f === f), onclick() { c.f = f; if (!isNV(f)) delete c.ex; save(); draw(); } }, f))),
       isNV(c.f) ? h('div.copy-ex', { role: 'group', 'aria-label': `Copy ${i + 1} EX level` }, h('span.dim.small', 'EX'),
         [0, 1, 2, 3].map(x => h('button.chip.sm', { type: 'button', 'aria-pressed': String((c.ex || 0) === x), onclick() { c.ex = x || undefined; if (!x) delete c.ex; save(); draw(); } }, String(x)))) : null,
-      h('button.copy-x', { type: 'button', 'aria-label': `Remove copy ${i + 1}`, onclick() { copies.splice(i, 1); save(); draw(); } }, '×')))
+      h('button.copy-x', { type: 'button', 'aria-label': `Remove copy ${i + 1}`, onclick() { copies.splice(i, 1); save(); draw(); } }, '×'),
+      h('a.linkbtn.copy-more', { href: `#/box/${u.id}${i ? `?copy=${i}` : ''}`, onclick() { dlg.close(); } }, `Level, stats and equipment${c.lv && c.lv < 999 ? ` (Lv ${c.lv})` : ''}`)))
       : [h('li.dim', 'Not in your box yet. Add a copy below.')]));
   };
   const res = h('label.tswitch.copy-res', h('input', { type: 'checkbox', role: 'switch', checked: isReserve(u.id) || null, onchange(e) { setReserve(u.id, e.target.checked); } }),
@@ -121,8 +180,8 @@ export function openUnitEditor(u, onDone) {
     h('div.bd-head', u.icon ? img(u.icon, '', { w: 56, h: 38, cls: 'uic' }) : null, h('div', h('p.bd-t', u.name), h('p.dim.small', `${u.rarity}${u.maxRarity && u.maxRarity !== u.rarity ? ` → ${u.maxRarity}` : ''} · each copy can sit at its own rarity`))),
     listEl, add, res,
     h('div.bd-foot', h('a.linkbtn', { href: `#/unit/${u.id}`, onclick() { dlg.close(); } }, 'Open unit page'), h('button.btn.sm', { type: 'button', onclick() { dlg.close(); } }, 'Done')));
+  // only its buttons (and Escape / Back) close it: a stray tap outside must not (as with every pop-up in the app)
   dlg.addEventListener('close', () => { dlg.remove(); onDone?.(); });
-  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); // tap the backdrop to close
   document.body.append(dlg);
   draw();
   dlg.showModal();
@@ -158,7 +217,11 @@ export function boxButton(kind, rec) {
 /* =========================================================
    My Box page
    ========================================================= */
-export async function boxView() {
+export async function boxView(id, params) {
+  // #/box/<unit id>: that unit's copies, each with its own level, stats and equipment
+  if (id) return (await import('./boxunit.js')).boxUnitView(id, params);
+  // a box filled from a save before copies kept their details gets them from the imported save (Offline side)
+  if (isOffline()) { try { const acc = (await import('./save.js')).readAccount(); if (acc?.owned) upgradeSaveCopies(acc.owned); } catch { /* no save */ } }
   const [ui, vi] = await Promise.all([load('data/units.json'), load('data/visioncards.json')]);
   const units = new Map(rows(ui).map(u => [u.id, u]));
   const vcs = new Map(rows(vi).map(v => [v.id, v]));
@@ -182,9 +245,9 @@ export async function boxView() {
       quick('Neo Vision', h('b.big', fmt.num(nv)), 'units with an NV copy'),
       quick('7★', h('b.big', fmt.num(uAll.filter(e => e.list.some(c => c.f === '7★')).length)), 'units'),
       quick('Vision Cards', h('b.big', fmt.num(all.filter(e => e.kind === 'vc').length)), `${fmt.num(all.filter(e => e.kind === 'vc').reduce((n, e) => n + e.n, 0))} copies`));
-    let shown = all.filter(e => (!st.kind || e.kind === st.kind) && (!st.server || e.rec.server === st.server) && (!st.form || (e.kind === 'unit' && e.list.some(c => c.f === st.form))) && (!st.res || (e.kind === 'unit' && (st.res === 'in') === e.res)));
-    shown.sort(st.sort === 'name' ? (a, b) => a.rec.name.localeCompare(b.rec.name)
-      : st.sort === 'rarity' ? (a, b) => (RANK[bestForm(b.list)?.f] || 0) - (RANK[bestForm(a.list)?.f] || 0) || a.rec.name.localeCompare(b.rec.name)
+    let shown = nShown = all.filter(e => (!st.kind || e.kind === st.kind) && (!st.server || e.rec.server === st.server) && (!st.form || (e.kind === 'unit' && e.list.some(c => c.f === st.form))) && (!st.res || (e.kind === 'unit' && (st.res === 'in') === e.res)));
+    shown.sort(st.sort === 'name' ? (a, b) => cmp(a.rec.name, b.rec.name)
+      : st.sort === 'rarity' ? (a, b) => (RANK[bestForm(b.list)?.f] || 0) - (RANK[bestForm(a.list)?.f] || 0) || cmp(a.rec.name, b.rec.name)
         : (a, b) => b.added - a.added);
     count.textContent = all.length ? `${fmt.num(shown.length)} of ${fmt.num(all.length)} in your box` : '';
     // drawn in batches of 120: an imported save can hold well over a thousand units
@@ -197,7 +260,7 @@ export async function boxView() {
   };
   const unitCard = e => {
     const best = bestForm(e.list);
-    return h('button.boxtile', { type: 'button', 'data-f': best?.f || '', onclick() { openUnitEditor(e.rec, draw); } },
+    return h('a.boxtile', { href: `#/box/${e.id}`, 'data-f': best?.f || '' },
       e.rec.icon ? img(e.rec.icon, '', { w: 56, h: 38, cls: 'uic' }) : h('span.ph-ic', { 'data-tone': 'nv', style: { width: '40px', height: '40px' }, 'aria-hidden': 'true' }),
       h('span.bt-n', e.rec.name),
       h('span.bt-f', best ? h('b', formLabel(best)) : null, e.list.length > 1 ? h('span.dim', ` +${e.list.length - 1}`) : null),
@@ -209,7 +272,8 @@ export async function boxView() {
 
   /* add: search units and vision cards by name */
   const sugg = h('ul.suggest', { role: 'listbox', hidden: true });
-  const entriesAll = [...[...units.values()].map(u => ({ type: 'Unit', id: u.id, name: u.name, icon: u.icon, words: [u.rarity, u.maxRarity, u.origin, ...(u.tags || [])] })),
+  // add a unit once: its Brave Shift form isn't a separate unit you own (ui.shiftOf)
+  const entriesAll = [...[...units.values()].filter(u => !ui.shiftOf?.[u.id]).map(u => ({ type: 'Unit', id: u.id, name: u.name, icon: u.icon, words: [u.rarity, u.maxRarity, u.origin, ...(u.tags || [])] })),
     ...[...vcs.values()].map(v => ({ type: 'Vision Card', id: v.id, name: v.name, icon: v.icon, words: ['vc', 'vision card'] }))];
   const input = h('input.search-in.local', { type: 'search', placeholder: 'Add a unit or vision card you own', 'aria-label': 'Add to your box', autocomplete: 'off', enterkeyhint: 'search' });
   let t;
@@ -227,12 +291,13 @@ export async function boxView() {
   });
   input.addEventListener('blur', () => setTimeout(() => (sugg.hidden = true), 200));
 
-  const fp = filterPanel([
+  let nShown = []; // for the filter sheet's "Show N"
+  const fp = filterSheet([
     { key: 'kind', label: 'Kind', opts: () => [['unit', 'Units'], ['vc', 'Vision Cards']] },
     { key: 'form', label: 'Held at', opts: () => ['NV+', 'NV', '7★', '6★', '5★', '4★', '3★'].map(f => [f, f]) },
     { key: 'server', label: 'Server', opts: () => [['GL', 'Global'], ['JP', 'Japan only']] },
     { key: 'res', label: 'Reserve', opts: () => [['in', 'In reserve'], ['out', 'Not in reserve']] },
-  ], st, () => { store.set('box.filter', st); draw(); });
+  ], st, () => { store.set('box.filter', st); draw(); }, () => nShown.length, { noun: 'in your box' });
   const sort = h('select.sel', { 'aria-label': 'Sort', onchange(e) { st.sort = e.target.value; store.set('box.filter', st); draw(); } },
     h('option', { value: 'added' }, 'Recently added'), h('option', { value: 'rarity' }, 'Rarity'), h('option', { value: 'name' }, 'Name A–Z'));
   sort.value = st.sort;
@@ -249,26 +314,40 @@ export async function boxView() {
     } catch (e) { toast(`Could not import: ${e.message}`); }
     file.value = '';
   } });
-  const tools = h('div.boxtools',
-    h('button.btn.sm', { type: 'button', onclick() {
+  // the box's actions, in one row at the top (reported 2026-12-08: with 1,300+ units, Export / Import / the game save
+  // sat under the whole grid). The game save comes first on the Offline side, where a save fills the box.
+  // each label in full, and a short one for phones in portrait (app.css swaps them)
+  const lab = (full, short) => [h('span.bq-l', full), h('span.bq-s', { 'aria-hidden': 'true' }, short)];
+  // The actions stay on screen while the box scrolls (sticky). Empty box is a button of its own, set apart and in red,
+  // and asks first, naming what would go (the owner's request, 2026-12-08).
+  const emptyBox = h('button.btn.sm.bq-danger', { type: 'button', 'aria-label': 'Empty box', async onclick() {
+    const b = readBox(), nu = Object.keys(b.units).length, nc = Object.values(b.units).reduce((n, l) => n + l.length, 0), nv = Object.keys(b.vcs).length;
+    if (!nu && !nv) { toast('Your box is already empty.'); return; }
+    if (await ask({ title: 'Empty your whole box?',
+      text: `This removes all ${fmt.num(nu)} units (${fmt.num(nc)} copies) and ${fmt.num(nv)} vision cards from My Box on this device. It can't be undone: use Export box first if you want a copy.`,
+      yes: 'Yes, empty my box', no: 'Cancel' })) { writeBox(empty()); draw(); toast('My Box is empty'); }
+  } }, lab('Empty box', 'Empty'));
+  const tools = h('div.boxtools.boxquick', { role: 'group', 'aria-label': 'My Box actions' },
+    isOffline() ? h('a.btn.sm.gold', { href: '#/account?tab=save', 'aria-label': 'Import a game save' }, lab('Import a game save', 'Game save')) : null,
+    h('a.btn.sm', { href: '#/team', 'aria-label': 'Build a team' }, lab('Build a team', 'Team')),
+    h('button.btn.sm', { type: 'button', 'aria-label': 'Export box', onclick() {
       const name = `${G.id}-${isOffline() ? 'offline-' : ''}box-${new Date().toISOString().slice(0, 10)}.json`;
       // the Android app saves to Downloads through its bridge (a WebView can't download blob links)
       if (window.AndroidBridge?.saveFile) { toast(window.AndroidBridge.saveFile(name, JSON.stringify(readBox(), null, 1))); return; }
       const blob = new Blob([JSON.stringify(readBox(), null, 1)], { type: 'application/json' });
       const a = h('a', { href: URL.createObjectURL(blob), download: name });
       document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-    } }, 'Export box'),
-    h('button.btn.sm', { type: 'button', onclick() { file.click(); } }, 'Import'),
-    isOffline() ? h('a.btn.sm', { href: '#/account?tab=save' }, 'Import a game save') : null,
-    h('button.linkbtn', { type: 'button', async onclick() { if (await ask({ title: 'Empty your whole box?', text: 'Every unit and vision card in My Box is removed from this app. Export it first if you want a copy.', yes: 'Empty box', no: 'Cancel' })) { writeBox(empty()); draw(); } } }, 'Empty box'),
+    } }, lab('Export box', 'Export')),
+    h('button.btn.sm', { type: 'button', 'aria-label': 'Import box file', onclick() { file.click(); } }, lab('Import box file', 'Import')),
+    emptyBox,
     file);
 
   draw();
   return h('div.page.boxpage',
     h('h1.page-title', isOffline() ? 'My Box · Exvius Offline' : 'My Box'),
-    why('The units and vision cards you own. Each copy keeps its own rarity, so a 7★ and a 5★ of the same unit, or NV copies at different EX levels, sit side by side. Tap a unit to change or remove copies.'),
-    h('div.fbar', h('div.search.boxadd', input, sugg), sort),
-    h('p.boxteam', h('a.btn.sm', { href: '#/team' }, 'Build a team from my box'), h('span.dim.small', ' Auto-pick a party, or build one for an event.')),
-    stats, fp.el, count, grid,
-    section('keep', 'Keep a copy', 'steel', h('p.ab-t', 'Your box lives in this browser only: no account and nothing is uploaded. Export it to a file to move it to another device or keep a backup; importing merges a file into this box. ' + (isOffline() ? 'To fill it from the game itself, import your Exvius Offline save on the Account page (Save & updates). ' : '') + 'The Official and Exvius Offline sides each keep their own box: switch with the toggle at the top.'), tools));
+    why('The units and vision cards you own. Each copy is its own unit, with its own star, level, stats and equipment, so a 7★ and a 5★ of the same unit, or NV copies at different EX levels, sit side by side. Tap a unit to see and change its copies.'),
+    tools,
+    h('div.fbar.fs-bar', h('div.search.boxadd', input, sugg), fp.button, sort),
+    stats, fp.bar, count, grid,
+    section('keep', 'Keep a copy', 'steel', h('p.ab-t', 'Your box lives in this browser only: no account and nothing is uploaded. Export it to a file to move it to another device or keep a backup; importing merges a file into this box. ' + (isOffline() ? 'To fill it from the game itself, import your Exvius Offline save on the Account page (Save & updates). ' : '') + 'The Official and Exvius Offline sides each keep their own box: switch with the toggle at the top. The buttons for all of this are at the top of the page.')));
 }

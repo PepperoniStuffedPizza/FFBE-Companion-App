@@ -10,4 +10,4 @@
 | **Host it yourself** | `ffbe-companion-web-{{NAME}}.zip` | Unzip and serve the folder with any web server (it must be served over http, not opened as a file). |
 | **Run it in Docker** | nothing, or `ffbe-companion-docker-{{NAME}}.tar.gz` | `docker run -d -p 8820:80 {{IMAGE}}:{{VERSION}}`, or offline: `docker load -i ffbe-companion-docker-{{NAME}}.tar.gz` then `docker run -d -p 8820:80 ffbe-companion:{{VERSION}}`. Open http://localhost:8820 |
 
-Docker tags: `{{IMAGE}}:{{VERSION}}`, `:build-{{BUILD}}`, `:latest`. Check downloads against `SHA256SUMS.txt`.
+Docker tags: `{{IMAGE}}:{{VERSION}}`, `:latest`. Check downloads against `SHA256SUMS.txt`.

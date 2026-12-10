@@ -136,7 +136,10 @@ export async function parse(files, map, tools) {
     build: isObj(s.meta) && typeof s.meta.client_build === 'string' ? s.meta.client_build : null,
     exportedAt: typeof m.exported_at === 'string' ? m.exported_at : null,
     profile: {
-      name: isObj(s.identity) && typeof s.identity.handle_name === 'string' ? s.identity.handle_name : typeof m.profile_name === 'string' ? m.profile_name : null,
+      // The profile name the player gave the save in Exvius Offline (manifest profile_name, else source_slot) comes
+      // first: the game's own handle_name stays "Rain" (the story hero's default) for players who never changed it,
+      // so every imported account read "Rain's account" (reported 2026-12-08). handle_name is only the fallback.
+      name: [m.profile_name, m.source_slot, isObj(s.identity) ? s.identity.handle_name : null].find(x => typeof x === 'string' && x.trim()) || null,
       rank: isObj(s.rank) ? num(s.rank.level, 9999) || null : null,
       gil: num(cur.gil),
       lapis: num(cur.lapis_free) + num(cur.lapis_paid),

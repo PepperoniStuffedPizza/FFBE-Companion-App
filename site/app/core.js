@@ -1,6 +1,8 @@
 // core.js: the game-agnostic engine. Nothing in this file knows about FFBE.
 // Everything game-specific comes from games/<id>/game.json and games/<id>/data/.
 
+import { norm } from './search-index.js';
+
 export const G = { id: null, base: '', cfg: null };
 
 /* ---------- data loading ---------- */
@@ -103,6 +105,9 @@ export function rich(text) {
 }
 
 /* ---------- formatting: identical on every device, whatever its language ---------- */
+// one shared formatter and collator: toLocaleString / localeCompare build a new one on every call
+const NUM = new Intl.NumberFormat('en-US');
+export const cmp = new Intl.Collator().compare; // = a.localeCompare(b), many times faster in sorts
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const fmt = {
   date(iso, short) {
@@ -112,7 +117,7 @@ export const fmt = {
     if (!mon || !d) return String(iso);
     return `${d} ${short ? mon.slice(0, 3) : mon} ${y}`;
   },
-  num: n => (n == null ? '' : Number(n).toLocaleString('en-US')),
+  num: n => (n == null ? '' : NUM.format(Number(n))),
   pct(p, digits) {
     const v = p * 100;
     const d = digits ?? (v >= 10 ? 1 : v >= 1 ? 1 : 2);
@@ -124,6 +129,10 @@ export const fmt = {
     return String(n);
   },
 };
+
+// the six unit stats, in display order (one shared list; was repeated in four views. A game with other stats would
+// move this into game.json)
+export const STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
 
 /* ---------- gacha maths ---------- */
 export const odds = {
@@ -158,30 +167,46 @@ export function osa(a, b) {
   }
   return d[m][n];
 }
-const norm = s => s.toLowerCase().normalize('NFKD').replace(/[^\w\s+]/g, ' ').replace(/\s+/g, ' ').trim();
 const allowance = w => (w.length <= 3 ? 0 : w.length <= 6 ? 1 : 2);
+
+// Each entry's words are normalised once (kept per entry object), and each distinct word is scored once per query:
+// the typo check is the slow part, and thousands of entries share the same words.
+const prepped = new WeakMap();
+function prep(e) {
+  let p = prepped.get(e);
+  if (!p) {
+    const name = norm(e.name);
+    prepped.set(e, p = { name, words: [...name.split(' '), ...(e.words || []).filter(Boolean).flatMap(w => norm(String(w)).split(' '))] });
+  }
+  return p;
+}
 
 // entries: [{type, id, name, route, words: [extra searchable words]}]
 // Returns [{entry, score, readAs}] best first. readAs says how a typo was read.
 export function search(entries, query) {
   const q = norm(query);
   if (!q) return [];
-  const qWords = q.split(' ');
+  // one scorer per query word: 3 exact, 2 prefix, 1 a close typo, 0 no match
+  const scorers = q.split(' ').map(w => {
+    const memo = new Map();
+    return t => {
+      let s = memo.get(t);
+      if (s === undefined) memo.set(t, s = t === w ? 3 : t.startsWith(w) && w.length >= 2 ? 2 : osa(w, t) <= allowance(w) ? 1 : 0);
+      return s;
+    };
+  });
   const out = [];
   for (const e of entries) {
-    const name = norm(e.name);
-    const words = [...name.split(' '), ...(e.words || []).filter(Boolean).flatMap(w => norm(String(w)).split(' '))];
-    let score = 0, readAs = null, all = true;
-    if (name.includes(q)) score += name.startsWith(q) ? 6 : 4;
-    for (const w of qWords) {
+    const { name, words } = prep(e);
+    let score = name.includes(q) ? (name.startsWith(q) ? 6 : 4) : 0, readAs = null, all = true;
+    for (const sc of scorers) {
       let best = 0;
       for (const t of words) {
-        if (t === w) { best = Math.max(best, 3); continue; }
-        if (t.startsWith(w) && w.length >= 2) { best = Math.max(best, 2); continue; }
-        const dist = osa(w, t.slice(0, Math.max(w.length, t.length)));
-        if (dist <= allowance(w) && dist > 0) { if (best < 1) readAs = t; best = Math.max(best, 1); }
+        const s = sc(t);
+        if (s === 1 && !best) readAs = t;
+        if (s > best) best = s;
       }
-      if (!best) all = false;
+      if (!best) { all = false; break; } // every word must match somewhere
       score += best;
     }
     if (all && score) out.push({ entry: e, score, readAs });
@@ -201,6 +226,22 @@ export function toast(msg) {
 // text, an optional bullet list and its buttons ([value, label, gold?], drawn left to right). The same box on the website
 // and in the Android app. A tap outside it does nothing (only a button closes it); Escape or the phone's back button
 // gives 'no'. Pop-ups queue: a second one waits until the first is answered.
+// Every pop-up opens at its top. showModal() focuses the first (or autofocus) button, and when that button sits below
+// the fold of a long pop-up (the update notes, the save import) the browser scrolls down to it. So focus goes to the
+// pop-up itself and anything scrolled is put back to the top; a field focused on purpose straight after opening (a
+// search box) keeps its focus. Patched once here so every pop-up in the app gets it.
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal.__top) {
+  const show = HTMLDialogElement.prototype.showModal;
+  const top = d => { for (const el of [d, ...d.querySelectorAll('*')]) if (el.scrollTop) el.scrollTop = 0; };
+  HTMLDialogElement.prototype.showModal = function () {
+    show.call(this);
+    if (!this.hasAttribute('tabindex')) this.setAttribute('tabindex', '-1');
+    this.focus({ preventScroll: true });
+    top(this);
+    requestAnimationFrame(() => top(this));
+  };
+  HTMLDialogElement.prototype.showModal.__top = true;
+}
 let queue = Promise.resolve();
 export function choose({ title, text = '', items = [], buttons = [['yes', 'OK', true]] }) {
   const run = () => new Promise(done => {
@@ -209,7 +250,7 @@ export function choose({ title, text = '', items = [], buttons = [['yes', 'OK', 
         h('h2.dlg-t#dlg-t', title),
         text ? h('p.dlg-x', text) : null,
         items.length ? h('ul.dlg-list', items.map(i => h('li', i))) : null,
-        h('div.dlg-b' + (buttons.length > 2 ? '.many' : ''), buttons.map(([value, label, gold]) => h('button.btn.sm' + (gold ? '.gold' : ''), { value, autofocus: gold || null }, label)))));
+        h('div.dlg-b' + (buttons.length > 2 ? '.many' : ''), buttons.map(([value, label, gold]) => h('button.btn.sm' + (gold ? '.gold' : ''), { value }, label)))));
     dlg.addEventListener('close', () => { done(dlg.returnValue || 'no'); dlg.remove(); });
     document.body.append(dlg);
     dlg.showModal();
@@ -225,7 +266,7 @@ export const ask = ({ title, text = '', items = [], yes = 'OK', no = '' }) =>
 // The phone's back button (MainActivity asks window.appBack() first): close the top pop-up, then the More sheet or the
 // Account menu; only when nothing is open does Back go to the previous page.
 window.appBack = () => {
-  const dlg = [...document.querySelectorAll('dialog.dlg[open]')].pop();
+  const dlg = [...document.querySelectorAll('dialog[open]')].pop(); // any of the app's pop-ups, sheets and pickers
   if (dlg) { dlg.close('no'); return true; }
   for (const sel of ['#more-sheet:not([hidden])', '.acct-menu:not([hidden])']) {
     const el = document.querySelector(sel);
@@ -234,14 +275,27 @@ window.appBack = () => {
   return false;
 };
 
-// Sideways rows fade the edge that has more content beyond it.
+// Long lists draw in batches: the next batch when the sentinel under the list comes within 1200px of the screen.
+// next() draws one and says whether it did. After each batch the sentinel is looked at again (observe() reports its
+// state at once), so a screen tall enough to show a whole batch keeps filling instead of stopping at the first one.
+// Returns recheck(), for a list that redraws itself (a filter change) while the sentinel stays in view.
+export function endless(sentinel, next) {
+  const recheck = () => { io.unobserve(sentinel); io.observe(sentinel); };
+  // one callback can carry several reports for the sentinel (attached, then redrawn): the last one is its state now
+  const io = new IntersectionObserver(es => { if (es.at(-1).isIntersecting && next()) recheck(); }, { rootMargin: '1200px' });
+  io.observe(sentinel);
+  return recheck;
+}
+
+// Sideways rows fade the edge that has more content beyond it. One shared observer for every row; it runs after
+// layout, so reading the scroll sizes there costs no extra layout pass.
+const fade = el => {
+  el.classList.toggle('less', el.scrollLeft > 2);
+  el.classList.toggle('more', el.scrollLeft < el.scrollWidth - el.clientWidth - 2);
+};
+let fades;
 export function edgeFade(el) {
-  const upd = () => {
-    el.classList.toggle('less', el.scrollLeft > 2);
-    el.classList.toggle('more', el.scrollLeft < el.scrollWidth - el.clientWidth - 2);
-  };
-  el.addEventListener('scroll', upd, { passive: true });
-  new ResizeObserver(upd).observe(el);
-  requestAnimationFrame(upd);
+  el.addEventListener('scroll', () => fade(el), { passive: true });
+  (fades ??= new ResizeObserver(es => es.forEach(e => fade(e.target)))).observe(el);
   return el;
 }

@@ -103,6 +103,9 @@ async function cmdBuild() {
   // unit names and roots, as the offline server derives them from the original Global tables
   const unitOfEntry = {}, entryRarity = {};
   for (const [uid, u] of Object.entries(units)) { unitOfEntry[uid] = uid; for (const [eid, e] of Object.entries(u.entries || {})) { unitOfEntry[eid] = uid; entryRarity[eid] = e.rarity; } }
+  // Japan-only units (late banners): used only to show a banner's featured unit icons, so pools are unchanged
+  const jpUnitOfEntry = {};
+  for (const [uid, u] of Object.entries(await readJson(path.join(ROOT, 'tools', 'cache', 'datamine', 'jp', 'units.json')).catch(() => ({})))) { jpUnitOfEntry[uid] = uid; for (const eid of Object.keys(u.entries || {})) jpUnitOfEntry[eid] = uid; }
   const label = {};
   for (const [k, v] of Object.entries(repair.labels || {})) label[k.replace('MST_UNIT_NAME_', '')] = v;
   const nameOf = id => {
@@ -172,6 +175,7 @@ async function cmdBuild() {
   await fs.rm(outDir, { recursive: true, force: true });
   await fs.mkdir(outDir, { recursive: true });
   const artHere = new Set(await fs.readdir(ASSETS).catch(() => []));
+  const packHere = new Set(await fs.readdir(path.join(ASSETS, 'summons')).catch(() => []));
   const bRows = {}, unitBanners = {}, itemBanners = {};
   let approxCount = 0;
   for (const ib of index.banners) {
@@ -200,12 +204,15 @@ async function cmdBuild() {
     });
     const tab = TAB[b.tab] || (b.steps ? 'Rare Summon' : 'Limited Time');
     const preview = (b.preview_units || []).map(String);
-    const art = b.art?.banner && artHere.has(b.art.banner) ? `assets/offline/${b.art.banner}` : null;
+    // the banner the repo ships (assets/offline/), else the same picture from the data packs, fetched with
+    // remote-zip.py getmany and converted to WebP (assets/offline/summons/, see README)
+    const packArt = b.art?.banner ? `${b.art.banner.replace(/\.(png|jpe?g)$/i, '')}.webp` : null;
+    const art = b.art?.banner && artHere.has(b.art.banner) ? `assets/offline/${b.art.banner}` : packArt && packHere.has(packArt) ? `assets/offline/summons/${packArt}` : null;
     const costs = [{ label: costLabel(b.cost), draws: b.draws || 1 }];
     if (b.secondary_offer) costs.push({ label: costLabel(b.secondary_offer.cost), draws: b.secondary_offer.draws || 1 });
     const steps = (b.steps || []).map((s, i) => ({ step: i + 1, label: costLabel(s.cost), draws: s.draws || 1, guarantee: s.guarantee ? `${s.guarantee.count} × ${s.guarantee.rarity === 7 ? 'NV' : s.guarantee.rarity + '★'}+` : null }));
     const featured = preview.length ? preview : out.filter(r => r.t === 'u').slice(0, 3).map(r => r.uid).filter(Boolean);
-    const fIcons = featured.map(id => unitIdx.rows[unitOfEntry[id] || id]?.[7] || '').slice(0, 5);
+    const fIcons = featured.map(id => unitIdx.rows[unitOfEntry[id] || id]?.[7] || unitIdx.rows[jpUnitOfEntry[id]]?.[7] || '').slice(0, 5);
     const g = groupOf[String(b.id)] || ['other'];
     bRows[b.id] = [b.name, tab, g.join(','), b.release || '', art, fIcons.join('|'), costs[0].label, approx ? 1 : 0, out.length, mixed ? 1 : 0];
     await fs.writeFile(path.join(outDir, `${b.id}.json`), JSON.stringify({
@@ -321,10 +328,22 @@ async function cmdBuild() {
   /* ---------- events: what the Vortex archive serves ---------- */
   const slug = s => s.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 90);
   const evKeys = new Set(Object.keys(evIdx.rows));
+  const evArtHere = new Set(await fs.readdir(path.join(ROOT, 'site', 'games', 'ffbe', 'assets', 'offline', 'events')).catch(() => []));
   const events = (archive.events || []).map(e => {
     const s = slug(e.name || e.banner_title || '');
     const key = evKeys.has(s) ? s : evKeys.has(`${s}--jp`) ? `${s}--jp` : null;
-    return { area: e.area, name: e.name, group: e.group || 'other', release: e.release || null, kind: e.kind || null, collab: e.collaboration || null, key };
+    const out = { area: e.area, name: e.name, group: e.group || 'other', release: e.release || null, kind: e.kind || null, collab: e.collaboration || null, key };
+    // an event with no page of ours gets its own offline page: the Vortex banner (fetched from the data packs with
+    // tools/remote-zip.py getmany, see README) and the rewards the offline app records for it
+    if (!key) {
+      if (evArtHere.has(`event_${e.area}.webp`)) out.art = `assets/offline/events/event_${e.area}.webp`;
+      const items = Object.entries(itemSrc).flatMap(([k, v]) => (v.more || []).filter(r => r[1] === e.name).map(r => [k, r[0], r[3] || 1]));
+      const units = Object.entries(unitSrc).flatMap(([u, v]) => v.filter(r => r[1] === e.name).map(r => [u, r[0]]));
+      if (items.length) out.items = items;
+      if (units.length) out.units = units;
+      if (e.source_page) out.source = e.source_page;
+    }
+    return out;
   });
   const evGroups = [...new Set(events.map(e => e.group))];
 

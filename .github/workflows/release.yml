@@ -1,11 +1,11 @@
 # Builds a release when a version tag is pushed (git tag v1.0.0 && git push origin v1.0.0), or by hand from
 # the Actions tab. The tag must match site/version.json (tools/release.mjs sets both version and build).
-# Release files, named with the version only (the build number lives inside the app and on the Docker build-<n> tag):
+# Release files, named with the version only (no build number on anything published; it lives only inside the app):
 #   ffbe-companion-v<ver>.apk              Android app (the whole site inside, works offline)
 #   ffbe-companion-web-v<ver>.zip          the site/ folder, for any static web host
 #   ffbe-companion-docker-v<ver>.tar.gz    the Docker image, for `docker load`
 #   SHA256SUMS.txt
-# The Docker image is also pushed to ghcr.io/<owner>/<repo> as :<ver>, :build-<n> and :latest (amd64 + arm64).
+# The Docker image is also pushed to ghcr.io/<owner>/<repo> as :<ver> and :latest (amd64 + arm64).
 # APK signing: repository secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD (same key every release,
 # so the app updates in place and keeps its data). Without them the APK is debug-signed.
 name: Release
@@ -59,7 +59,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             VERSION=${{ steps.v.outputs.version }}
-            BUILD=${{ steps.v.outputs.build }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
@@ -68,16 +67,15 @@ jobs:
             org.opencontainers.image.licenses=MIT
           tags: |
             ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
-            ${{ steps.v.outputs.image }}:build-${{ steps.v.outputs.build }}
             ${{ steps.v.outputs.image }}:latest
       - name: Docker image (file for docker load)
         run: |
           docker buildx build --load --platform linux/amd64 \
-            --build-arg VERSION=${{ steps.v.outputs.version }} --build-arg BUILD=${{ steps.v.outputs.build }} \
-            -t ffbe-companion:${{ steps.v.outputs.version }} -t ffbe-companion:build-${{ steps.v.outputs.build }} -t ffbe-companion:latest .
-          docker save ffbe-companion:${{ steps.v.outputs.version }} ffbe-companion:build-${{ steps.v.outputs.build }} ffbe-companion:latest \
+            --build-arg VERSION=${{ steps.v.outputs.version }} \
+            -t ffbe-companion:${{ steps.v.outputs.version }} -t ffbe-companion:latest .
+          docker save ffbe-companion:${{ steps.v.outputs.version }} ffbe-companion:latest \
             | gzip -6 > "dist/ffbe-companion-docker-${{ steps.v.outputs.name }}.tar.gz"
-          docker image rm ffbe-companion:latest ffbe-companion:${{ steps.v.outputs.version }} ffbe-companion:build-${{ steps.v.outputs.build }} >/dev/null
+          docker image rm ffbe-companion:latest ffbe-companion:${{ steps.v.outputs.version }} >/dev/null
 
       - uses: actions/setup-java@v4
         with:
@@ -108,7 +106,7 @@ jobs:
           cd dist && sha256sum * > SHA256SUMS.txt && cd ..
           jq -r --arg v "${{ steps.v.outputs.version }}" '.[] | select(.version == $v) | .changes[] | "- " + .' site/changelog.json > "$RUNNER_TEMP/changes.md"
           if [ ! -s "$RUNNER_TEMP/changes.md" ]; then echo "::error::site/changelog.json has no changes for v${{ steps.v.outputs.version }}"; exit 1; fi
-          sed -e "s|{{VERSION}}|${{ steps.v.outputs.version }}|g" -e "s|{{BUILD}}|${{ steps.v.outputs.build }}|g" \
+          sed -e "s|{{VERSION}}|${{ steps.v.outputs.version }}|g" \
               -e "s|{{IMAGE}}|${{ steps.v.outputs.image }}|g" -e "s|{{NAME}}|${{ steps.v.outputs.name }}|g" \
               -e "s|{{PAGES}}|https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/|g" \
               .github/release-notes.md | sed "s|https://\([A-Za-z0-9-]*\)\.github\.io|https://\L\1.github.io|" \

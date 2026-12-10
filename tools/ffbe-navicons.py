@@ -9,9 +9,10 @@ Unpack those atlases into tools/cache/offline/client/ui/menu-art/ first (tools/c
 Both frames have words drawn on them ("Vortex", "???"), so only the picture above the words is kept, with soft edges.
 
 usage: python -I tools/ffbe-navicons.py      (from the project folder; the ffbe-ocr image has Pillow)
-writes site/games/ffbe/assets/img/nav-events.webp and nav-expeditions.webp (96 x 96)."""
+writes site/games/ffbe/assets/img/nav-events.webp, nav-expeditions-2.webp (96 x 96; -2 since the brightened compass,
+ so browsers that cached the dark one for a week fetch the new file) and lapis-icon.webp (64 x 64)."""
 import os, plistlib, re
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 SRC = os.path.join('tools', 'cache', 'offline', 'client', 'ui', 'menu-art')
 OUT = os.path.join('site', 'games', 'ffbe', 'assets', 'img')
@@ -53,5 +54,28 @@ d.rectangle((0, 198, compass.width, compass.height), fill=0)
 m = m.filter(ImageFilter.GaussianBlur(1.2))
 compass.putalpha(Image.composite(compass.getchannel('A'), Image.new('L', compass.size, 0), m))
 compass = compass.crop(compass.getbbox())
-square(compass).save(os.path.join(OUT, 'nav-expeditions.webp'), lossless=True, method=6)
-print('nav-events.webp, nav-expeditions.webp')
+# The compass is drawn dark (brass in shadow), so on the navy nav it read as a dull blob: mean brightness 54, against
+# 106-170 for the other nav icons. Lift the shadows with a gamma curve, then a little extra colour and contrast so the
+# brass reads as gold (mean about 110 afterwards, inside that range).
+GAMMA, SAT, CONTRAST = 0.5, 1.25, 1.08
+lut = [min(255, round(255 * (v / 255) ** GAMMA)) for v in range(256)]
+rgb = compass.convert('RGB').point(lut * 3)
+rgb = ImageEnhance.Contrast(ImageEnhance.Color(rgb).enhance(SAT)).enhance(CONTRAST)
+compass = Image.merge('RGBA', (*rgb.split(), compass.getchannel('A')))
+square(compass).save(os.path.join(OUT, 'nav-expeditions-2.webp'), lossless=True, method=6)
+
+# The Lapis currency icon: the game's own image/icon/icon_lapis.png (Ver172_resources_common_tutorial.cpk; extract it
+# into menu-art/ with tools/cpk.py ... "icon_lapis"). The gem sits small in a 112 px canvas, so crop to it and square it.
+# Replaces the blurry 16 px lapis.webp from the wiki; game.json currency.premium.icon points at lapis-icon.webp.
+lapis = Image.open(os.path.join(SRC, 'icon_lapis.png')).convert('RGBA')
+lapis = lapis.crop(lapis.getchannel('A').point(lambda v: 255 if v > 8 else 0).getbbox())
+square(lapis, 64).save(os.path.join(OUT, 'lapis-icon.webp'), lossless=True, method=6)
+
+# Page backgrounds, from the game's own full-screen menu backgrounds (640 px wide; extract into menu-art/ with
+# tools/cpk.py from Ver273_resources_common.cpk "common_bg_rtgrank_x"). It sits behind every page, darkened by
+# theme.css, so lossy WebP is plenty.
+# (The owner chose the stars over mission_bg, a crystal hall, on 2026-12-08.)
+for src, out in [('common_bg_rtgrank_x.png', 'bg-stars.webp')]:
+    if os.path.exists(os.path.join(SRC, src)):
+        Image.open(os.path.join(SRC, src)).convert('RGB').save(os.path.join(OUT, out), quality=70, method=6)
+print('nav-events.webp, nav-expeditions-2.webp, lapis-icon.webp, bg-stars.webp')

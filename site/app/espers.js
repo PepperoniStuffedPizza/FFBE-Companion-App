@@ -1,10 +1,9 @@
 // espers.js: every esper with its art per rank, stats, evocation, full skill board and where to fight it.
 // Data: data/espers.json + data/espers/<id>.json (built by tools/ffbe-extras.mjs).
-import { G, load, rows, h, img, rich, fmt, store } from './core.js';
-import { section, why, pill, quick, jumpBar, sourcesBlock, archiveNote, notFound, remember } from './views.js';
+import { G, load, rows, h, img, rich, fmt, store, STATS } from './core.js';
+import { section, why, pill, quick, jumpBar, sourcesBlock, archiveNote, notFound, remember, getCard, plateArt, getGroup } from './views.js';
 
 const cfg = () => G.cfg;
-const STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
 const KIND = { stat: ['Stat', 'cyan'], ability: ['Ability', 'gold'], magic: ['Magic', 'violet'], passive: ['Passive', 'green'], resist: ['Resist', 'red'], other: ['Other', 'steel'], root: ['Start', 'steel'] };
 const stars = n => '★'.repeat(n);
 const magicitePill = m => { const c = Object.keys(m || {})[0]; return c ? pill(`${c} magicite ×${m[c]}`, ({ Blue: 'blue', Red: 'red', Green: 'green', Yellow: 'gold', Orange: 'gold', Purple: 'violet', White: 'steel', Black: 'steel' })[c] || 'steel') : null; };
@@ -97,9 +96,12 @@ export async function esperView(id) {
       h('p.ab-h', h('span.ab-n', n.label), pill(KIND[n.kind][0], KIND[n.kind][1]), h('span.dim', ` ${n.cost} SP`), n.skill?.mp ? h('span.dim', ` · ${n.skill.mp} MP`) : null),
       n.skill?.effects?.length ? h('ul.effects', n.skill.effects.map(e => h('li', rich(e)))) : null)))));
 
+  // How to get, as on the other pages: where you fight it (a card with its picture), then the wiki's notes
   const howSec = section('get', 'How to get', 'nv',
-    d.location ? h('p.ab-t', h('b', 'Fought at: '), d.location) : null,
-    d.how.length ? h('ul.wl', d.how.map(l => h('li', l))) : h('p.dim', 'The wiki has no "How to obtain" notes for this esper.'));
+    why('Espers join by beating them in their own dungeon; their trials there raise their rank.'),
+    d.location ? getGroup(null, [getCard({ tag: 'Dungeon', tone: 'nv', title: d.location, art: plateArt(d.thumb ? img(d.thumb, '', { w: 64, h: 64, cls: 'ic' }) : null, d.location),
+      meta: `Beat ${d.name} here to get it`, badges: [d.server ? pill(d.server === 'JP' ? 'Japan' : 'Global', d.server === 'JP' ? 'red' : 'blue') : null] })]) : null,
+    d.how.length ? h('div.htg-grp', h('h3.sub.htg-h', 'Wiki notes'), h('ul.wl', d.how.map(l => h('li', l)))) : h('p.dim', 'The wiki has no "How to obtain" notes for this esper.'));
 
   const nav = [['get', 'How to get'], ['board', 'Board'], ['evocation', 'Evocation'], ['stats', 'Stats'], ['resist', 'Resist'], ['sources', 'Sources']];
   return h('div.page.entity',

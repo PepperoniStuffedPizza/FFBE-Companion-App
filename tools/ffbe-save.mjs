@@ -59,6 +59,50 @@ async function cmdBuild() {
       const plus = id.slice(0, 7) + '27';
       if (!units[plus]) { units[plus] = [uid, 'NV+']; aliases++; }
     }
+    //  - Exvius Offline's own ids for late Japan units (891…/892…, e.g. the Revenge of the Lost Nation banners): each
+    //    banner file's published_pickup_bindings says which original unit an id stands for (891000008 -> 100045607).
+    //    Reported 2026-12-08: such copies were left out of My Box. (Ids no banner binds, like 891000010, have no
+    //    public mapping: Exvius Offline generates them when it installs, so they stay "not in this companion".)
+    for (const f of (await fs.readdir(path.join(CACHE, 'offline', dir)).catch(() => [])).filter(f => f.startsWith('source__server__summon__'))) {
+      const b = await readJson(path.join(CACHE, 'offline', dir, f), null);
+      for (const x of b?.published_pickup_bindings || []) {
+        const id = String(x?.unit_id || ''), src = String(x?.source_unit_id || '');
+        if (!/^\d{9}$/.test(id) || id === src || units[id] || !units[src]) continue;
+        units[id] = units[src]; aliases++;
+      }
+    }
+  }
+  //  - Exvius Offline's own unit table names every one of its ids (58 rows, 2026-12-08). It sits decoded in its data
+  //    pack "trust-reward-ids-r39" as static/mst_decoded/F_UNIT_MST.ndjson; tools/remote-zip.py fetches just that file by
+  //    HTTP range requests into tools/cache/offline/packs/. Fields used (the game's obfuscated column names):
+  //    3HriTp6B id · G4L0YIB2 English name · woghJa61 the id it awakens from (itself for an NV) · I3SKJ4q0 "1" for a
+  //    Brave Shift form. So 891000008 KOG NV, 891000009 KOG Brave Shift NV, 891000010 KOG NV+ (awakens from 008),
+  //    891000011 Brave Shift NV+. An earlier guess (id + 1 = NV+) was wrong for units with a Brave Shift.
+  const mstText = await fs.readFile(path.join(CACHE, 'offline', 'packs', 'F_UNIT_MST-r39.ndjson'), 'utf8').catch(() => null);
+  if (mstText) {
+    const rows = mstText.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const off = new Map(rows.filter(r => /^89\d{7}$/.test(r['3HriTp6B'])).map(r => [r['3HriTp6B'], { name: r.G4L0YIB2, from: r.woghJa61, shift: r.I3SKJ4q0 === '1' }]));
+    const nameCol = 0;
+    const shiftOfIdx = idx.shiftOf || {};
+    // our units with that English name, the Brave Shift side or not, as the table says
+    const byNameShift = (name, shift) => Object.entries(idx.rows).filter(([uid, r]) => r[nameCol] === name && !!shiftOfIdx[uid] === shift).map(([uid]) => uid);
+    let named = 0;
+    for (const [id, x] of off) {
+      const nvId = x.from && off.has(x.from) ? x.from : id;
+      const plus = nvId !== id;
+      let uid = null;
+      // an NV id a banner bound to its original unit (normal side) gives the unit straight away
+      const bound = units[nvId] && !off.get(nvId)?.shift && !plus ? units[nvId][0] : null;
+      if (bound) uid = bound;
+      else {
+        const c = byNameShift(x.name, x.shift);
+        if (c.length === 1) uid = c[0];
+        else if (c.length > 1) uid = c.find(u => /07$/.test(u)) || c[0];
+      }
+      if (!uid) continue;
+      units[id] = [uid, plus ? 'NV+' : 'NV']; named++;
+    }
+    log('save-map: Exvius Offline unit table', off.size, 'own ids,', named, 'matched to units here');
   }
   // unit enhancements ("upgrades"): a save records each as old skill id -> new skill id. Name each new id and its step
   // (+1, +2: the order of the enhancements that share an old skill), for the Account page's "My units".

@@ -6,10 +6,10 @@
 // The address carries the whole team (u=, fr=, ev=, d=, goal=, pool=), so a link reopens it.
 // Two filters narrow who can be picked: units marked as reserves in My Box (nr=0 lets them back in), and, when
 // building for an event, units that were not out yet on its start date on its server (od=0 turns that off).
-import { G, load, rows, h, img, fmt, store, toast, search } from './core.js';
+import { G, load, rows, h, img, fmt, store, toast, search, cmp, STATS } from './core.js';
 import { section, why, pill, jumpBar } from './views.js';
 import { readBox, bestForm, setReserve } from './box.js';
-import { unitIndex, unitBase } from './units.js';
+import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped } from './offline.js';
@@ -22,7 +22,6 @@ const ailCfg = id => G.cfg.ailments.find(a => a.id === id) || { id, label: id };
 const cap = s => String(s || '').replace(/^./, c => c.toUpperCase());
 const TYPE_FAMS = { DPS: ['pdps', 'mdps'], Tank: ['ptank', 'mtank'], Healer: ['heal'], Mitigator: ['mitig', 'guard', 'elres'], Breaker: ['breaks', 'imperil'], Buffer: ['buffs'], Support: ['status', 'raise', 'dispel', 'killers', 'imbue', 'lb', 'mp'] };
 const TYPES = Object.keys(TYPE_FAMS);
-const STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
 
 /* =========================================================
    Data: role profiles, decoded on first use
@@ -47,7 +46,7 @@ function teamData() {
     };
     // the best five of each stat in the game, for the stat bars
     const best5 = STATS.map((s, i) => Object.keys(tu.rows).map(id => { const p = profiles(id); return p[p.length - 1].stats?.[i] || 0; }).sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0));
-    return { tu, ui, profiles, best5, anim: tu.anim || {}, foot: tu.foot || {}, shift: new Set(tu.shift || []), est: tu.est || {} };
+    return { tu, ui, profiles, best5, shift: new Set(tu.shift || []), est: tu.est || {} };
   }));
 }
 // a box copy -> the profile tier it uses ('7', 'NV2', 'all')
@@ -244,6 +243,8 @@ export async function teamView() {
     fillFriend: pick('ff') !== '0',
     noRes: pick('nr') !== '0', // leave out units marked as reserves
     byDate: pick('od') !== '0', // with an event: only units out by its start date
+    // the party leader (a slot, 0-4), whose leader skill the party gets; null = the first member with a leader skill
+    lead: /^[0-9]$/.test(pick('ld') || '') ? +pick('ld') : null,
   };
   for (const m of st.slots) if (m) m.owned = !!box.units[m.id];
   // parties from an imported game save (Campaign page): each member at the form and EX level it has in the game
@@ -266,7 +267,7 @@ export async function teamView() {
   let EV = null; // the chosen event's file
   const save = () => {
     const enc = m => (m ? `${m.id}~${m.tier}${m.pin ? '~1' : ''}` : '');
-    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0' };
+    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0', ld: st.lead ?? '' };
     const q = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null));
     history.replaceState(null, '', `#/team${q.toString() ? `?${q}` : ''}`);
     store.set(scoped('team.last'), o);
@@ -278,7 +279,8 @@ export async function teamView() {
     return profs ? member(D, id, tierOf(bestForm(list), profs), { owned: true, copy: bestForm(list) }) : null;
   }).filter(Boolean);
   let allPoolC = null;
-  const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).map(id => member(D, id)).filter(Boolean));
+  // every unit once: Brave Shift forms are their unit's other side in battle, not a separate unit to pick
+  const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).filter(id => !D.ui.shiftOf?.[id]).map(id => member(D, id)).filter(Boolean));
 
   /* ---------- who may be picked: reserves, and units out by the event's date ---------- */
   const reserves = () => new Set(Object.keys(readBox().reserve || {}));
@@ -323,6 +325,13 @@ export async function teamView() {
   /* ---------- page parts (each redrawn by draw()) ---------- */
   const status = h('div.tstatus', { role: 'status' });
   const floorEl = h('div.tfloor');
+  // Idle | Attack: how the party's units move (remembered)
+  const motionEl = h('div.fgroup.tmotion', { role: 'group', 'aria-label': 'Animation' }, h('span.fg-l', 'Animation'),
+    h('div.fg-chips', [['idle', 'Idle'], ['attack', 'Attack']].map(([v, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(store.get('team.motion', 'idle') === v), onclick() {
+      store.set('team.motion', v);
+      this.parentNode.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b === this)));
+      drawFloor();
+    } }, t))));
   const ctlEl = h('div.tctl');
   const evEl = h('div.tev');
   const covEl = h('div');
@@ -330,6 +339,7 @@ export async function teamView() {
   const statEl = h('div');
   const weakEl = h('div');
   const whyEl = h('div');
+  const leadEl = h('div');
 
   async function loadEvent() {
     EV = st.ev ? await load(`data/team-events/${st.ev}.json`) : null;
@@ -350,6 +360,7 @@ export async function teamView() {
     drawStats(ms);
     drawWeak(needs, c, ms);
     drawWhy(needs, c, ms);
+    drawLeader();
   }
 
   function drawStatus(needs, c, ms) {
@@ -375,15 +386,20 @@ export async function teamView() {
     if (!m) return h('button.tslot.empty', { type: 'button', 'aria-label': isF ? 'Add a friend unit' : `Add a unit to slot ${i + 1}`, onclick: () => openPicker(i) },
       h('span.tslot-n', label), h('span.tslot-plus', { 'aria-hidden': 'true' }, '+'), h('span.tslot-add', isF ? 'Friend unit' : 'Add unit'));
     const types = typesOf(m.p);
-    const anim = D.anim[m.id];
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || !store.get('anim.on', true);
-    const pic = anim && !reduce ? img(`assets/units/anim/${anim}`, '', { cls: 'tslot-spr anim' }) : m.u.sprite ? img(m.u.sprite, '', { cls: 'tslot-spr' }) : img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' });
-    // stand the idle sprite on its base: drop it by the empty share under its feet (measured at build time)
-    if (anim && !reduce && D.foot[m.id]) pic.style.setProperty('--foot', D.foot[m.id]);
+    // the unit on its form's stand, as on the Account party: its idle animation, or (the Idle | Attack switch above the
+    // party) its basic attack played once, then its battle-ready stance. The icon shows until the unit's
+    // file has loaded.
+    const stage = h('span.tslot-stage', img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }));
+    load(`data/units/${m.id}.json`).then(u => {
+      if (!u) return;
+      const want = !m.tier || m.tier === 'all' ? null : String(m.tier).startsWith('NV') ? 'NV' : `${m.tier}★`;
+      const f = (u.forms || []).find(x => x.label === want) || (u.forms || []).at(-1);
+      stage.replaceChildren(standStage(u, f, f?.label || want || u.rarity, { sw: 100, attack: store.get('team.motion', 'idle') === 'attack' }));
+    });
     const tier = D.shift.has(m.id) ? 'shift' : String(m.tier || '').startsWith('NV') ? 'nv' : 'star';
     return h('button.tslot', { type: 'button', 'data-type': types[0] || '', 'data-tier': tier, 'aria-label': `${isF ? 'Friend' : `Slot ${i + 1}`}: ${m.name} ${tierLabel(m.tier)}. Change or remove.`, onclick: () => openSlot(i) },
       h('span.tslot-n', label), m.pin ? h('span.tslot-pin', { title: 'Kept by auto-pick' }, 'Kept') : null,
-      h('span.tslot-stage', h('span.tslot-glow', { 'aria-hidden': 'true' }), unitBase(), pic),
+      stage,
       h('span.tslot-name', m.name),
       h('span.tslot-form', tierLabel(m.tier), !isF && !m.owned ? h('span.notmine', ' · not in box') : null,
         !isF && m.owned && isRes(m) ? h('span.notmine', ' · reserve') : null, !outBy(m) ? h('span.notmine', ' · not out yet') : null),
@@ -437,7 +453,7 @@ export async function teamView() {
     st.slots = r.team.map(m => (m ? { ...m, owned: !!readBox().units[m.id] } : null));
     st.friend = r.friend;
     draw();
-    undoToast(`Picked ${st.slots.filter(Boolean).length} units${st.friend && !before.friend ? ' and a friend' : ''}`, () => { st.slots = before.slots; st.friend = before.friend; draw(); });
+    undoToast(`Picked ${st.slots.filter(Boolean).length} unit${st.slots.filter(Boolean).length === 1 ? "" : "s"}${st.friend && !before.friend ? ' and a friend' : ''}`, () => { st.slots = before.slots; st.friend = before.friend; draw(); });
   }
   function undoToast(msg, undo) {
     document.querySelectorAll('.toast.undo').forEach(t => t.remove());
@@ -473,9 +489,10 @@ export async function teamView() {
             const on = !isRes(m); setReserve(m.id, on); dlg.close(); draw();
             toast(on ? `${m.name} is in your reserves${st.noRes ? ': auto-pick and the picker leave it out' : ''}` : `${m.name} is out of your reserves`);
           } }, isRes(m) ? 'In reserves: take it out' : 'Move to reserves') : null),
-        h('a.linkbtn', { href: `#/unit/${m.id}`, onclick() { dlg.close(); } }, 'Open unit page')));
+        h('a.linkbtn', { href: `#/unit/${m.id}`, onclick() { dlg.close(); } }, 'Open unit page'),
+        h('button.btn.sm', { type: 'button', onclick() { dlg.close(); } }, 'Close')));
+    // only its buttons (and Escape / Back) close it, like every pop-up in the app
     dlg.addEventListener('close', () => dlg.remove());
-    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
     document.body.append(dlg);
     dlg.showModal();
     bringsList(m).then(n => put(brings, n));
@@ -551,7 +568,6 @@ export async function teamView() {
       isF ? null : tabsEl, typesEl, h('div.search.boxadd', input), countEl, listEl,
       h('div.bd-foot', h('span'), h('button.btn.sm', { type: 'button', onclick() { dlg.close(); } }, 'Close')));
     dlg.addEventListener('close', () => dlg.remove());
-    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
     document.body.append(dlg);
     drawTabs(); drawList();
     dlg.showModal();
@@ -561,15 +577,15 @@ export async function teamView() {
   /* ---------- the event: picker, bosses, what to bring, recommendations ---------- */
   let evIdx = null;
   const evQuery = { q: '' };
-  async function evIndex() { return (evIdx ??= rows(await load('data/team-events.json')).sort((a, b) => String(b.start).localeCompare(String(a.start)))); }
+  async function evIndex() { return (evIdx ??= rows(await load('data/team-events.json')).sort((a, b) => cmp(String(b.start), String(a.start)))); }
   function drawEvent(needs, c, ms) {
     if (!EV) return drawEventPicker();
     const g = EV.groups[st.d];
     put(evEl, 
       h('div.tev-head',
         h('a.tev-ban', { href: `#/event/${EV.key}` }, bannerImg(artFor(EV.key, (evIdx || []).find(r => r.id === EV.key)?.banner), EV.title, false, EV.title)),
-        h('div.tev-t', h('p.tev-name', EV.title), h('div.tev-acts', h('a.linkbtn', { href: `#/event/${EV.key}` }, 'Event page'),
-          h('button.linkbtn', { type: 'button', onclick() { st.ev = null; EV = null; draw(); } }, 'Change event')))),
+        h('div.tev-t', h('p.tev-name', EV.title), h('div.tev-acts', h('a.btn.sm', { href: `#/event/${EV.key}` }, 'Event page'),
+          h('button.btn.sm.ghost', { type: 'button', onclick() { st.ev = null; EV = null; draw(); } }, 'Change event')))),
       EV.groups.length > 1 ? h('div.fgroup', { role: 'group', 'aria-label': 'Difficulty or stage' }, h('span.fg-l', 'Difficulty / stage'),
         h('div.fg-chips', EV.groups.map((x, j) => h('button.chip', { type: 'button', 'aria-pressed': String(j === st.d), onclick() { st.d = j; draw(); } }, x.label)))) : null,
       g.bosses.length ? h('div.tbosses', g.bosses.map(bossCard)) : h('p.dim', 'This event lists bonus units but no boss.'),
@@ -619,10 +635,16 @@ export async function teamView() {
       immune.length ? h('p.small', h('span.dim', 'Immune to '), immune.map(x => ailCfg(x).label).join(', ')) : null,
       b.other ? h('p.small.dim', b.other) : null,
       a.n ? h('p.small', `${a.n} listed attacks`, dmgN ? `: ${a.phys} physical, ${a.mag} magic${a.hyb ? `, ${a.hyb} hybrid` : ''}` : '', a.fixed ? `, ${a.fixed} fixed` : '', a.aoe ? ` · ${a.aoe} hit the whole party` : '',
-        a.ails.length ? ` · inflicts ${a.ails.map(x => (ailCfg(x).label || x).toLowerCase()).join(', ')}` : '', a.dispel ? ' · removes buffs' : '', a.death ? ' · can KO outright' : '') : h('p.small.dim', 'Its attacks are not listed on the wiki.'),
+        a.ails.length ? ` · inflicts ${a.ails.map(x => (ailCfg(x).label || x).toLowerCase()).join(', ')}` : '', a.dispel ? ' · removes buffs' : '', a.death ? ' · can KO outright' : '')
+        : h('p.small.dim', a.tips ? 'The wiki lists none of its attacks, but its tips say how it fights:' : 'The wiki lists none of its attacks.'),
+      // attacks the wiki lists for the same boss elsewhere (another difficulty of this event, a rerun, the Japan page)
+      a.from ? h('p.small.dim', ...(a.from[0] === EV.key ? [`Attacks as the wiki lists them for its ${a.from[2]} fight on this event.`]
+        : ['Attacks from the wiki page of ', h('a', { href: `#/event/${a.from[0]}` }, a.from[1]), ', where the same boss appears.'])) : null,
+      a.tips ? h('ul.small.tips', a.tips.lines.map(l => h('li', l))) : null,
+      a.pattern?.length ? h('details.tatk', h('summary', 'How it fights'), h('ul.small', a.pattern.map(l => h('li', { class: l.startsWith('  ') ? 'ind' : null }, l.trim()))) ) : null,
       a.list?.length ? h('details.tatk', h('summary', `Attacks (${a.list.length})`),
-        h('div.tbl-wrap', h('table.tbl', h('thead', h('tr', ['Name', 'Effect', 'Target', 'Type', 'Element'].map(x => h('th', { scope: 'col' }, x)))),
-          h('tbody', a.list.map(r => h('tr', h('th', { scope: 'row' }, r[0]), h('td', r[1]), h('td', r[2]), h('td', r[3]), h('td', r[4]))))))) : null);
+        // one entry per attack (a five-column table broke words on phones): the name with its target, type and element, then the effect
+        h('ul.tatk-l', a.list.map(([name, eff, tgt, type, el]) => h('li', h('b', name), [tgt, type, el].filter(Boolean).length ? h('span.tatk-tags', [tgt, type, el].filter(Boolean).join(' · ')) : null, eff ? h('p', eff) : null)))) : null);
   }
   const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k);
   function bringRows(needs, c, ms) {
@@ -752,10 +774,12 @@ export async function teamView() {
       const deal = ms.filter(m => m.p.els.includes(e.id)), imb = ms.some(m => m.p.imb.includes(e.id)), imp = Math.max(0, ...ms.map(m => m.p.imp[e.id] || 0));
       const st2 = c.weak.has(e.id) ? 'weak' : c.resist.has(e.id) ? 'resist' : '';
       return h('li.tel', { 'data-on': deal.length || imb || imp ? '1' : null, 'data-boss': st2 || null },
-        img(e.icon, '', { w: 26, h: 26 }), h('b', e.label),
-        h('span.small', deal.length ? `${deal.length} hitter${deal.length > 1 ? 's' : ''}` : h('span.dim', 'no hitter')),
-        imb ? h('span.small', 'imbue') : null, imp ? h('span.small', `imperil ${imp}%`) : null,
-        st2 ? h('span.tel-boss', st2 === 'weak' ? 'Boss weak' : 'Boss resists') : null);
+        // the icon beside one column of lines, however many there are (extra lines used to fall into the icon's column)
+        img(e.icon, '', { w: 26, h: 26 }),
+        h('span.tel-t', h('b', e.label),
+          h('span.small', deal.length ? `${deal.length} hitter${deal.length > 1 ? 's' : ''}` : h('span.dim', 'no hitter')),
+          imb ? h('span.small', 'imbue') : null, imp ? h('span.small', `imperil ${imp}%`) : null,
+          st2 ? h('span.tel-boss', st2 === 'weak' ? 'Boss weak' : 'Boss resists') : null));
     });
     const races = [...new Set(ms.flatMap(m => [...Object.keys(m.p.kil), ...m.p.own]))];
     put(dmgEl, 
@@ -833,6 +857,68 @@ export async function teamView() {
     })));
   }
 
+  /* ---------- the leader skill (feedback 2026-12-08: it wasn't shown at all) ----------
+     The unit set as party leader gives its leader skill to the party. Only NV forms have one in FFBE. Its lines say
+     which allies it helps ("to all FFVIII allies", "to all Fire or FFBE allies"); each member is checked where the
+     data allows: a series by the unit's game, an element by the elements it deals (an estimate: the game's own
+     element group isn't in the data), and groups such as Clash of Wills or The Gathering can't be checked. */
+  const leaderOf = async m => {
+    if (!m || !String(m.tier).startsWith('NV')) return null;
+    const d = await load(`data/units/${m.id}.json`);
+    return d?.leader?.effects?.length ? d.leader : null;
+  };
+  let leadN = 0;
+  async function drawLeader() {
+    const n = ++leadN;
+    const members = st.slots.map((m, i) => (m ? { m, i } : null)).filter(Boolean);
+    if (!members.length) { put(leadEl, h('p.dim', 'Add units to the party to choose a leader.')); return; }
+    const skills = await Promise.all(members.map(x => leaderOf(x.m)));
+    if (n !== leadN) return; // the party changed while loading
+    const withSkill = members.filter((x, k) => skills[k]);
+    const at = members.find(x => x.i === st.lead) || withSkill[0] || members[0];
+    const L = skills[members.indexOf(at)];
+    const ELS = G.cfg.elements || []; // (cfg() here is the Team Builder's own settings)
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // does a party member belong to one target group? true / false / null (can't tell)
+    const inGroup = (u, g) => {
+      const el = ELS.find(e => e.label === g);
+      if (el) return (u.elements || []).includes(el.id);
+      const o = norm(u.origin), t = norm(g);
+      const series = (D.series ??= new Set(D.ui.list.map(x => norm(x.origin)).filter(Boolean)));
+      if (series.has(t) || [...series].some(s => s.length > 6 && (s.endsWith(t) || t.endsWith(s)))) return !!o && (o === t || (o.length > 6 && (o.endsWith(t) || t.endsWith(o))));
+      return null;
+    };
+    const lines = (L?.effects || []).filter(e => !/^\[Requirement: Set as party leader\]$/.test(e));
+    // the stat boosts each line gives, and to whom: "Increase ATK and MAG (500%) and DEF and SPR (200%) to all Fire allies"
+    const boosts = lines.map(e => {
+      const m = e.match(/^Increase (.+?) to all (.+?) allies/);
+      if (!m) return null;
+      const stats = [...m[1].matchAll(/((?:HP|MP|ATK|DEF|MAG|SPR)(?:(?:, | and | ?, and )(?:HP|MP|ATK|DEF|MAG|SPR))*) \((\d+)%\)/g)]
+        .flatMap(([, s, p]) => s.split(/, | and |, and /).map(k => `${k.replace(/^and /, '')} +${p}%`));
+      const any = !/ and /.test(m[2].replace(/, and /g, ', ')) || / or /.test(m[2]);
+      const groups = m[2].split(/, or |, and |, | or | and /).map(s => s.trim()).filter(Boolean);
+      return stats.length ? { text: e, stats, groups, any } : null;
+    }).filter(Boolean);
+    const who = (u, b) => {
+      const r = b.groups.map(g => inGroup(u, g));
+      if (b.any) return r.includes(true) ? true : r.includes(null) ? null : false;
+      return r.includes(false) ? false : r.includes(null) ? null : true;
+    };
+    const verdict = v => (v === true ? h('b.tl-yes', 'Gets it') : v === false ? h('span.tl-no', 'No') : h('span.tl-may', { title: 'This group is not in the companion\'s data' }, 'Can\'t tell'));
+    const rowsFor = [...members.map(x => x.m), ...(st.friend ? [st.friend] : [])];
+    put(leadEl,
+      h('p.ab-t', 'The unit you set as party leader gives its leader skill to the party (in FFBE only NV forms have one). Choose the leader:'),
+      h('div.tl-pick', { role: 'radiogroup', 'aria-label': 'Party leader' }, members.map((x, k) => h('button.chip', { type: 'button', role: 'radio', 'aria-checked': String(x === at), 'aria-pressed': String(x === at),
+        onclick() { st.lead = x.i; save(); drawLeader(); } }, img(x.m.u.icon, '', { w: 28, h: 19 }), x.m.name, skills[k] ? h('span.tl-star', { title: 'Has a leader skill' }, '★') : null))),
+      !L ? h('p.dim', `${at.m.name}${String(at.m.tier).startsWith('NV') ? ' has no leader skill.' : ' has no leader skill at this form: only NV forms have one.'}${withSkill.length ? ' Members marked ★ have one.' : ''}`)
+        : [h('div.tl-skill', h('p.ab-h', h('span.ab-n', L.name), h('span.pill', { 'data-tone': 'nv' }, 'Leader skill')), h('ul.effects', lines.map(e => h('li', e))),
+            L.from === 'wiki' ? h('p.fine', 'Wording from the unit\'s wiki page: the game data has no English text for it.') : null),
+          boosts.length ? h('div.tbl-wrap', h('table.tbl.tl-tbl', h('caption.sr', 'Who gets the leader skill'),
+            h('thead', h('tr', h('th', { scope: 'col' }, 'Member'), ...boosts.map((b, k) => h('th', { scope: 'col', title: b.text }, boosts.length > 1 ? `Bonus ${k + 1}: ${b.stats.join(', ')}` : b.stats.join(', '))))),
+            h('tbody', rowsFor.map(m => h('tr', h('th', { scope: 'row' }, m.name, m.friend ? h('span.dim', ' (friend)') : null), ...boosts.map(b => h('td', verdict(who(m.u, b))))))))) : h('p.dim.small', 'This leader skill doesn\'t raise stats, so there is no table.'),
+          boosts.length ? h('p.fine', 'Checked from the data: a game series by the unit\'s game, an element by the elements it deals (an estimate), and "Can\'t tell" for groups the data doesn\'t list (Clash of Wills, The Gathering, CW roles…). Auto-pick and the fit score don\'t count leader skills yet.') : null]);
+  }
+
   /* ---------- assemble ---------- */
   await loadEvent();
   if (EV) await evIndex();
@@ -841,8 +927,9 @@ export async function teamView() {
   return h('div.page.teampage',
     h('h1.page-title', 'Team Builder'),
     why('Five units plus a friend\'s. Add units yourself, or press Auto-pick to fill the party from your box. Pick an event to build for its bosses. Every level is read from the units\' own skills, so treat it as a guide.'),
-    jumpBar([['t-party', 'Party'], ['t-event', 'Event'], ['t-cover', 'Coverage'], ['t-dmg', 'Damage'], ['t-stats', 'Stats'], ['t-weak', 'Weak spots'], ['t-why', 'Why each one'], ['t-how', 'How it works']]),
-    section('t-party', 'Your party', 'gold', status, floorEl, ctlEl),
+    jumpBar([['t-party', 'Party'], ['t-lead', 'Leader'], ['t-event', 'Event'], ['t-cover', 'Coverage'], ['t-dmg', 'Damage'], ['t-stats', 'Stats'], ['t-weak', 'Weak spots'], ['t-why', 'Why each one'], ['t-how', 'How it works']]),
+    section('t-party', 'Your party', 'gold', status, motionEl, floorEl, ctlEl),
+    section('t-lead', 'Leader skill', 'gold', leadEl),
     section('t-event', 'Build for an event', 'red', evEl),
     section('t-cover', 'What the party covers', 'cyan', covEl),
     section('t-dmg', 'Damage and elements', 'nv', dmgEl),

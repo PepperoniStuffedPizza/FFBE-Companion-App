@@ -25,7 +25,7 @@
   "currency": {
     "premium": {
       "name": "Lapis",
-      "icon": "assets/img/lapis.webp"
+      "icon": "assets/img/lapis-icon.webp"
     },
     "soft": {
       "name": "Gil",
@@ -372,7 +372,7 @@
     {
       "route": "expeditions",
       "label": "Expeditions",
-      "icon": "assets/img/nav-expeditions.webp"
+      "icon": "assets/img/nav-expeditions-2.webp"
     },
     {
       "route": "box",
@@ -873,6 +873,22 @@
       "Clears by other players: the units in the wiki's clear videos for the event count as a need, so auto-pick leans toward them and units named in the strategy notes. The videos are listed under the event with their units and friend unit.",
       "Auto-pick tries every unit in your box for each slot, keeps the best, then swaps slots until no single swap helps. It never puts two units with the same name in one party. The friend slot is filled from every unit in the game.",
       "Leave out: units you mark as reserves (tap a unit in My Box, or a slot here) are skipped by auto-pick and the picker. For an event, units that were not out yet on its start date on its server are skipped too, and older units come at the best form they had then (on Global, 7★ from March 2018 and Neo Vision from August 2020). Units with no recorded release date get an estimate from the units next to them in the compendium (or an earlier version with the same name)."
+    ]
+  },
+  "box": {
+    "levelCap": { "1★": 15, "2★": 30, "3★": 40, "4★": 60, "5★": 80, "6★": 100, "7★": 120, "NV": 120, "NV+": 130 },
+    "slots": [
+      { "n": 1, "label": "Right hand", "kind": "equip", "types": ["Short Sword", "Throwing Weapon", "Sword", "Great Sword", "Katana", "Axe", "Hammer", "Mace", "Spear", "Fist Weapon", "Rod", "Staff", "Bow", "Gun", "Whip", "Instrument"] },
+      { "n": 2, "label": "Left hand", "kind": "equip", "types": ["Light Shield", "Heavy Shield", "Short Sword", "Throwing Weapon", "Sword", "Great Sword", "Katana", "Axe", "Hammer", "Mace", "Spear", "Fist Weapon", "Rod", "Staff", "Bow", "Gun", "Whip", "Instrument"], "hint": "A shield, or a second weapon for a unit that can dual wield" },
+      { "n": 3, "label": "Head", "kind": "equip", "types": ["Hat", "Helm"] },
+      { "n": 4, "label": "Body", "kind": "equip", "types": ["Cloth Armor", "Light Armor", "Heavy Armor", "Robe"] },
+      { "n": 5, "label": "Accessory", "kind": "equip", "types": ["Accessory"] },
+      { "n": 6, "label": "Accessory", "kind": "equip", "types": ["Accessory"] }
+    ],
+    "notes": [
+      "Level caps: 4★ 60, 5★ 80, NV 120 and NV+ 130 match an Exvius Offline save; 1★ 15, 2★ 30, 3★ 40, 6★ 100 and 7★ 120 are the game's usual caps.",
+      "Stats at level 1 and at the form's top level are the game's own. In between they are estimated on a straight line, because the game's growth curve isn't in the data.",
+      "Equipment adds its flat stats. Percentage bonuses from equipment and materia passives, and the unit's own passives, are not added."
     ]
   },
   "save": {

@@ -296,7 +296,10 @@ async function cmdBuild() {
     // gear, while the Japan record has them all. Use whichever record actually holds stats (Global first).
     const jpRec = D.jp.units[uid];
     const hasStats = r => Object.values(r?.entries || {}).some(e => e.stats && Object.keys(e.stats).length);
-    const useGl = gl && (hasStats(gl) || !hasStats(jpRec));
+    // A Global record can also hold stats but no skills (a placeholder for a Japan-only unit, 16 of them, e.g. Ling
+    // 100014504): then the Japan record, which has its skills, is used.
+    const hasSkills = r => (r?.skills?.length || 0) > 0;
+    const useGl = gl && ((hasStats(gl) && (hasSkills(gl) || !hasSkills(jpRec))) || !hasStats(jpRec));
     U.set(uid, { uid, raw: useGl ? gl : (jpRec || u), src: useGl ? 'gl' : 'jp', name: en || u.name || D.jp.units[uid]?.name || `Unit ${uid}`, nameJp: D.jp.units[uid]?.name || null, server: glEn ? 'GL' : 'JP', banners: [], shops: [] });
   }
   // second records of a unit (NV shift / alternate forms) share its Japanese name: reuse the English one

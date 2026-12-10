@@ -5,9 +5,12 @@
 //                                    data/team/<id>.json     the effect line behind each role, per form ("why it is in")
 //                                    data/team-events.json   events with boss data (index)
 //                                    data/team-events/<key>.json  bosses, their attacks, the needs worked out from them, bonus units
+//                                    data/battles/<key>.json  each event's battles, missions and rewards, strategy, clear teams
+//   node tools/ffbe-team.mjs wiki    fetches today's event pages from the FFBE Wiki (tools/cache/wiki/team-events-wiki.json);
+//                                    then "events" (or "build") reads them in place of the older build cache
 //
 // Run after ffbe-units.mjs build (it reads data/units/*.json) and ffbe-items.mjs events (tools/cache/wiki/events*.json).
-// Nothing is fetched: every input is already cached. Roles are read from the skill text the units build wrote, so
+// Only the "wiki" step fetches; every other input is already cached. Roles are read from the skill text the units build wrote, so
 // they are only as good as those words: the page says so and labels every level as a rough guide.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -383,11 +386,14 @@ function fields(body) {
   for (let i = 1; i < parts.length; i += 2) out[parts[i].trim().toLowerCase()] = parts[i + 1].trim();
   return out;
 }
+// wiki status icons that say something the effect text doesn't
+const ICON_WORD = { nocover: ' Ignores cover · ', noprovoke: ' Ignores provoke · ', dot: ' Over time · ', mpdrain: ' MP drain · ', escape: ' Escape · ' };
 export function cleanWiki(s) {
   return String(s || '')
     .replace(/<br\s*\/?>/gi, ' / ')
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
-    .replace(/\{\{icon\|([^|}]+)[^}]*\}\}/gi, '$1')
+    .replace(/\[https?:\/\/\S+\s+([^\]]+)\]/g, '$1').replace(/\[https?:\/\/[^\]\s]+\]/g, '') // external links: their text
+    .replace(/\{\{icon\|([^|}]+)[^}]*\}\}/gi, (m, x) => ICON_WORD[x.trim().toLowerCase()] ?? '') // element / ailment icons repeat the text
     .replace(/\{\{(?:Item|Currency|Lapis|Unit|Sprite)\|([^|}]+)[^}]*\}\}/gi, '$1')
     .replace(/\{\{[^{}]*\}\}/g, '')
     .replace(/<[^>]+>/g, '')
@@ -403,44 +409,94 @@ const resNum = v => {
   const m = s.match(/[-+]?\d+/);
   return m ? +m[0] : null;
 };
-// the heading a template sits under: "Boss Info (LGD)" -> "LGD", "Stage 1: Brachiosaur" stays
-// (headings of a boss's own attack lists, such as "Regular attacks", are not fight names: a second boss box under
-// "Wave 2" with no heading of its own belongs to Wave 2)
-const NOT_A_FIGHT = /^(abilities|abilities and ai|ai|attacks?|conditional attacks?|regular attacks?|preemptive( strike| attacks?)?|strategy|tips|notes?|passive abilities|counters?)$/i;
-function headingBefore(text, pos) {
-  const hs = [...text.slice(0, pos).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)].filter(h => !NOT_A_FIGHT.test(cleanWiki(h[2])));
-  if (!hs.length) return '';
-  const t = cleanWiki(hs[hs.length - 1][2]);
-  return t.replace(/^Boss (?:Info|Guide)\s*/i, '').replace(/^\((.*)\)$/, '$1').trim() || t;
+// The fight a boss box belongs to, named by the heading above it: "Boss Info (LGD)" -> "LGD", "Wave 2", "Stage 1: ...".
+// Walking back from the box it skips a boss's own sub-headings (Abilities, Conditional / Regular attacks, Strategy...),
+// which belong to the boss before it, and a heading that only names the boss, whose parent heading names the fight.
+// (Before 2026-12-09 the nearest heading won, so Famfrit, the second boss of "Wave 2", got a fight called "Regular attacks".)
+const SUB_H = /abilit|attacks?\b|strike|conditional|regular|pre-?emptive|counter|passive|strateg|\btips?\b|\bnotes?\b|pattern|rotation|\bskills\b|\bmoves?\b|trivia|mechanic|behavio|videos?\b|drops?\b|rewards?\b/i;
+function groupLabel(text, pos, bossNames) {
+  const hs = [...text.slice(0, pos).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)].map(m => ({ lv: m[1].length, t: cleanWiki(m[2]) }));
+  let maxLv = 99;
+  for (let i = hs.length - 1; i >= 0; i--) {
+    const { lv, t } = hs[i];
+    if (lv > maxLv || !t) continue;
+    if (SUB_H.test(t) && !/^boss/i.test(t)) continue;
+    if (bossNames.has(t.toLowerCase())) { maxLv = lv - 1; continue; }
+    // bosses fought together: "Wave 2: Malboro Queen" + "Wave 2: Mini Malboro", "Skeleton (Wave 2)" + "Psychomancer (Wave 2)" -> "Wave 2"
+    const bare = x => x.toLowerCase().replace(/\s*\(.*$/, '').trim(); // "Mini Malboro (Top/Bottom)" ~ "Mini Malboro (Top)"
+    const isBoss = x => [...bossNames].some(nm => x.toLowerCase().startsWith(nm) || bare(x) === bare(nm));
+    const w1 = t.match(/^((?:wave|phase|round|battle)\s*\d+)\s*[:\-–]\s*(.+)$/i), w2 = t.match(/^(.+?)\s*\(((?:wave|phase|round|battle)\s*\d+)\)$/i);
+    if (w1 && isBoss(w1[2])) return w1[1];
+    if (w2 && isBoss(w2[1])) return w2[2];
+    return t.replace(/^Boss (?:Info|Guide)\s*[:\-–]?\s*/i, '').replace(/^\((.*)\)$/, '$1').trim() || t;
+  }
+  return '';
 }
 
-// A boss's attacks, whichever way the page writes them, as { name, effect, target, atk, element }:
-//   {{mstable}} templates; a wikitable with Name / Effect / Target / ATK columns; or bullet lines
-//   "* '''Gatling Gun''': Magic damage (2.2x) to all enemies." (from the bullets the kind, element and target are read)
-const EL_RE = ELEMENTS.join('|');
-function bulletAbility(name, eff) {
-  const atk = /\bhybrid\b/i.test(eff) ? 'Hybrid' : /physical (?:[a-z ,]*?)?damage/i.test(eff) && !/magic damage/i.test(eff) ? 'Physical' : /magic(?:al)? (?:[a-z ,]*?)?damage/i.test(eff) ? 'Magic' : /fixed damage/i.test(eff) ? 'Fixed' : '';
-  const em = eff.match(new RegExp(`((?:${EL_RE})(?:\\s*(?:,|and|/)\\s*(?:${EL_RE}))*)\\s+(?:physical|magic|magical|hybrid)`, 'i'));
-  const target = /to self\b|to caster\b/i.test(eff) ? 'Self' : /\b(?:one|an) ally\b|all allies|other enem/i.test(eff) ? 'Ally' : /all (?:enemies|units)|whole party/i.test(eff) ? 'AoE' : /one (?:enemy|unit)|random (?:enem|unit)|single/i.test(eff) ? 'ST' : '';
-  return { name, effect: eff, target, atk, element: em ? em[1] : '' };
-}
-function abilitiesIn(region) {
-  const out = templates(region, 'mstable').map(t => { const f = fields(t.body); return { name: f.name, effect: f.effect, target: f.target, atk: f.atk || f.dmg, element: f.element }; });
-  // wikitables with Name and Effect columns (rows with no name are the page's empty placeholders)
-  for (const tb of region.matchAll(/\{\|[^\n]*\n([\s\S]*?)\n\|\}/g)) {
-    const head = (tb[1].match(/^!(.*)$/m)?.[1] || '').split(/!!/).map(h => cleanWiki(h.replace(/^[^|]*\|(?!\|)/, '')).toLowerCase());
-    const col = k => head.findIndex(h => h === k || h.startsWith(k));
-    if (col('name') < 0 || col('effect') < 0) continue;
-    for (const row of tb[1].split(/\n\|-[^\n]*/).slice(1)) {
-      const cells = row.split('\n').filter(l => l.startsWith('|')).flatMap(l => l.slice(1).split('||')).map(c => c.trim());
-      const c = k => (col(k) >= 0 ? cells[col(k)] || '' : '');
-      if (!cleanWiki(c('name'))) continue;
-      out.push({ name: c('name'), effect: c('effect'), target: c('target'), atk: c('atk') || c('dmg'), element: c('element') });
+// The attacks under a boss, whatever the page's format: {{mstable}} rows, a filled wikitable (Name / Effect / Target /
+// ATK / DMG / Element), or bullets ("* '''Name''': effect", "* '''Name''' - effect", "* Name: effect") under an
+// Abilities heading. Bullets under Preemptive / Conditional / Regular attack headings are how the boss fights: kept as
+// its pattern. Returns { list: [{ name, effect, target, atk, element }], pattern: [lines] }.
+const EFFECT = /damage|increase|decrease|reduce|inflict|restore|heal|remove|dispel|reflect|imperil|grant|instant|\bko\b|death|drain|absorb|barrier|summon|charge|read(y|ies)|transform|immun|nullif|break|stop|charm|berserk|cast/i;
+const PATTERN_H = /conditional|regular|pre-?emptive|counter|turn|pattern|behavio|rotation|trigger|threshold|ai\b/i;
+const OTHER_H = /strateg|\btips?\b|\bnotes?\b|trivia|videos?|gallery|drops?|rewards?|missions?|loot/i;
+const atkOf = e => (/hybrid/i.test(e) ? 'Hybrid' : /physical/i.test(e) ? 'Physical' : /magic(al)? damage|magic \(/i.test(e) ? 'Magic' : /fixed/i.test(e) ? 'Fixed' : '');
+const tgtOf = e => (/all (enemies|units)|whole party|entire party/i.test(e) ? 'AoE' : /(one|an|a random|random|single) (enemy|target|unit)|random enemies/i.test(e) ? 'ST' : '');
+const elsOf = e => ELEMENTS.filter(x => new RegExp(`\\b${x}\\b[^.;]*?damage`, 'i').test(e)).map(x => x[0].toUpperCase() + x.slice(1)).join(', ');
+function abilitiesIn(seg) {
+  const list = templates(seg, 'mstable').map(t => { const f = fields(t.body); return { name: f.name, effect: f.effect, target: f.target, atk: f.atk || f.dmg, element: f.element }; });
+  for (const m of seg.matchAll(/\{\|[^\n]*\n!([^\n]*\bName\b[^\n]*)\n([\s\S]*?)\n\|\}/g)) {
+    const cols = m[1].split('!!').map(c => cleanWiki(c.replace(/^[^|]*\|(?!\|)/, '')).toLowerCase());
+    for (const row of m[2].split(/\n\|-[^\n]*/)) {
+      if (/\{\{\s*mstable/i.test(row)) continue;
+      const cells = row.split(/\n\||\|\|/).slice(1).map(c => c.trim());
+      const get = k => cells[cols.findIndex(c => c.startsWith(k))] || '';
+      if (cleanWiki(get('name')) && cleanWiki(get('effect'))) list.push({ name: get('name'), effect: get('effect'), target: get('target'), atk: get('atk') || get('dmg'), element: get('element') });
     }
   }
-  // "* '''Name''': effect" or "* '''Name:''' effect"
-  if (!out.length) for (const m of region.matchAll(/^\*\s*'''([^'\n]+?)(?::\s*'''|'''\s*:)\s*(.+)$/gm)) out.push(bulletAbility(m[1].trim(), cleanWiki(m[2])));
-  return out;
+  const pattern = [];
+  let zone = list.length ? 'other' : 'maybe';
+  for (const line of seg.split('\n')) {
+    const hd = line.match(/^(=+)\s*([^=]+?)\s*\1\s*$/) || line.match(/^'''([^']+?):?'''\s*:?\s*$/);
+    if (hd) { const t = hd[2] || hd[1]; zone = OTHER_H.test(t) ? 'other' : PATTERN_H.test(t) ? 'pattern' : /abilit|attacks?|skills|moves/i.test(t) ? 'abil' : 'other'; continue; }
+    const b = line.match(/^(\*+)\s*(.+)$/);
+    if (!b || zone === 'other') continue;
+    const text = b[2].trim();
+    if (zone === 'pattern') { if (pattern.length < 16) pattern.push((b[1].length > 1 ? '  ' : '') + cleanWiki(text)); continue; }
+    if (b[1].length > 1) continue;
+    const m = text.match(/^(?:'''(.+?)'''|\[\[(?:[^\]|]*\|)?([^\]]+)\]\]|([^:'\n[]{2,60}?))\s*(?::|\s[-–—]\s|[-–—](?=\s))\s*(.+)$/);
+    const name = m && cleanWiki(m[1] || m[2] || m[3]);
+    if (m && EFFECT.test(m[4]) && name && !/^(up to|acts?|attacks?|every|when|if|first|turn|on |at |below|above|after|before|\d)/i.test(name)) {
+      const e = cleanWiki(m[4]);
+      list.push({ name, effect: e, target: tgtOf(e), atk: atkOf(e), element: elsOf(e) });
+    } else if (zone === 'abil' && pattern.length < 16) pattern.push(cleanWiki(text)); // "Attacks up to 3 times per turn"
+  }
+  return { list, pattern };
+}
+
+// When the wiki lists no attacks for a boss, its page's Tips / Strategy bullets often still say how it fights
+// ("All of Kyros' damage attacks are physical", "counter ... will remove all buffs"). Those sentences are kept as hints,
+// with what they say, so the builder can still plan; the page shows them as the wiki's tips.
+const TIP = {
+  phys: /physical (damage|attacks?|hits?)|(damage|attacks?)[^.]{0,30}\bphysical\b/i, mag: /magic(al)? (damage|attacks?|hits?)|(damage|attacks?)[^.]{0,30}\bmagic(al)?\b/i,
+  aoe: /\b(aoe|all (units|enemies|allies|party members)|whole party|party-wide)\b/i, dispel: /remov\w* (all )?(of your |your )?buffs|dispel/i,
+  death: /instant (ko|death)|\bdoom\b|one-?shot|\bko\b|\bkills? (all|the (whole )?party|everyone)/i, fixed: /fixed damage|% ?(of )?(max )?hp damage/i,
+  breaks: /(decrease|reduce|lower|break)s?\s+(your |the party'?s? )?(atk|def|mag|spr)/i,
+};
+function tipsOf(text) {
+  const lines = [];
+  for (const sec of text.split(/^(?==+[^=\n]+=+\s*$)/m)) {
+    if (!/^=+\s*[^=\n]*(tips|strateg|notes|guide)[^=\n]*=+/i.test(sec)) continue;
+    for (const m of sec.matchAll(/^\*+\s*(.+)$/gm)) {
+      const t = cleanWiki(m[1]);
+      if (t.length > 20 && !/testimonial|bonus enem|golden bomb|escape\b|drops \d|currency|reddit|youtube|video/i.test(t)
+        && (Object.values(TIP).some(re => re.test(t)) || (/inflict|status ailment/i.test(t) && ailsIn(t).length))) lines.push(t.slice(0, 240));
+    }
+  }
+  if (!lines.length) return null;
+  const all = lines.join(' ');
+  const has = Object.fromEntries(Object.entries(TIP).map(([k, re]) => [k, re.test(all) ? 1 : 0]));
+  return { lines: lines.slice(0, 8), ...has, ails: /all status ailments?/i.test(all) ? [...AILMENTS] : /inflict|status ailment/i.test(all) ? ailsIn(all) : [] };
 }
 
 // How often a boss uses each attack, from its "Preemptive strike", "Conditional attacks" and "Regular attacks"
@@ -476,7 +532,7 @@ function patternsIn(region) {
   }
   return { freq, normal: Math.max(0, normal), has };
 }
-function bossOf(box, abilities, pat = { freq: {}, normal: 0, has: false }) {
+function bossOf(box, abilities, pattern = [], form = '', pat = { freq: {}, normal: 0, has: false }) {
   const f = fields(box);
   const res = {};
   for (const e of ELEMENTS) { const v = resNum(f[e]); if (v !== null) res[e] = v; }
@@ -486,14 +542,13 @@ function bossOf(box, abilities, pat = { freq: {}, normal: 0, has: false }) {
   const other = cleanWiki(f['other-res']);
   // buff: the biggest DEF/SPR/ATK/MAG buff it gives itself or another boss (that buff removal can take off);
   // reflect: attacks that reflect spells; magST: magic hits on one target (a magic cover tank takes those)
-  const a = { phys: 0, mag: 0, hyb: 0, fixed: 0, aoe: 0, st: 0, magST: 0, els: {}, elsAoe: {}, ails: [], breaks: [], dispel: 0, death: 0, buff: 0, buffStats: [], reflect: 0, n: abilities.length, list: [] };
+  const a = { phys: 0, mag: 0, hyb: 0, fixed: 0, aoe: 0, st: 0, magST: 0, els: {}, elsAoe: {}, ails: [], breaks: [], dispel: 0, death: 0, nocover: 0, buff: 0, buffStats: [], reflect: 0, n: abilities.length, list: [], pattern };
   // use: the same split weighted by how often each attack comes (from patternsIn; 1 each when the page gives no pattern),
   // with its normal attacks as physical hits on one target; top: the single-target hits that come most often
   const use = { physST: 0, physAoe: 0, magST: 0, magAoe: 0, normal: pat.normal, top: [] };
   const buffStats = new Set();
   const ails = new Set(), breaks = new Set();
-  for (const ab of abilities) {
-    const af = ab;
+  for (const af of abilities) {
     const eff = cleanWiki(af.effect);
     const kind = cleanWiki(af.atk || af.dmg).toLowerCase();
     const tgt = cleanWiki(af.target).toLowerCase();
@@ -519,6 +574,7 @@ function bossOf(box, abilities, pat = { freq: {}, normal: 0, has: false }) {
     const br = eff.match(/(?:decrease|reduce) ((?:ATK|DEF|MAG|SPR)(?:(?:\/|,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*)/i);
     if (br && !/resistance/i.test(eff.slice(br.index, br.index + 40))) br[1].split(/\/|,\s*|\s+and\s+/).forEach(s => breaks.add(s.toUpperCase()));
     if (/remove (all )?buffs|dispel/i.test(eff)) a.dispel++;
+    if (/ignores (cover|provoke)/i.test(eff)) a.nocover++;
     if (/instant (ko|death)|\bdeath\b|\bdoom\b/i.test(eff)) a.death++;
     const kindOf = /hybrid/.test(kind) ? 'hyb' : /physical/.test(kind) ? 'phys' : /magic/.test(kind) ? 'mag' : '';
     if (kindOf && !toAllies) {
@@ -541,7 +597,7 @@ function bossOf(box, abilities, pat = { freq: {}, normal: 0, has: false }) {
   for (const k of ['physST', 'physAoe', 'magST', 'magAoe']) use[k] = Math.round(use[k] * 100) / 100;
   a.use = use;
   return {
-    name: cleanWiki(f.name) || 'Boss', race: raceText, races: RACE_KEYS.filter(r => RACES[r].test(raceText)), level: cleanWiki(f.level),
+    name: (cleanWiki(f.name) || 'Boss') + (form ? ` (${form})` : ''), race: raceText, races: RACE_KEYS.filter(r => RACES[r].test(raceText)), level: cleanWiki(f.level),
     hp: num(String(f.hp || '').replace(/[^\d]/g, '')) || null, res, ail, other,
     breakImmune: /immune to (all )?(stat )?breaks?|immune to (atk|def|mag|spr)/i.test(other) && !/vulnerable/i.test(other),
     abil: a,
@@ -555,17 +611,20 @@ function needsFor(bosses, bonus, hasClears = false) {
   const main = bosses[bosses.length - 1];
   const names = [...new Set(bosses.map(b => b.name))];
   const who = names.length > 2 ? 'The bosses' : names.join(' and ');
-  // elements: weak (< 0) and resisted (>= 50)
+  // elements: weak (< 0) and resisted (>= 50), each said of the bosses it is true for. An element one boss is weak to
+  // and another resists stays a weakness (with the other named), instead of both "use fire" and "avoid fire".
   const weak = {}, resist = {};
+  const say = l => (l.length > 2 ? 'The bosses' : l.join(' and ')), verb = (l, one, many) => (l.length > 1 ? many : one);
   for (const b of bosses) for (const [e, v] of Object.entries(b.res)) {
-    if (v === 'null' || v >= 50) resist[e] = Math.max(resist[e] || 0, v === 'null' ? 100 : v);
-    else if (v < 0) weak[e] = Math.min(weak[e] || 0, v);
+    const nm = b.name.replace(/ \(.*\)$/, '');
+    if (v === 'null' || v >= 50) { const r = (resist[e] ??= { v: 0, who: [] }); r.v = Math.max(r.v, v === 'null' ? 100 : v); if (!r.who.includes(nm)) r.who.push(nm); }
+    else if (v < 0) { const w = (weak[e] ??= { v: 0, who: [] }); w.v = Math.min(w.v, v); if (!w.who.includes(nm)) w.who.push(nm); }
   }
-  for (const [e, v] of Object.entries(weak).sort((a, b) => a[1] - b[1]).slice(0, 4))
-    add({ k: 'el', el: e, w: 2 + (v <= -100 ? 1 : 0), why: `${who} take${names.length > 1 ? '' : 's'} ${-v}% more ${e} damage.` });
-  // (an element one boss is weak to and another resists is left to the weakness; when it resists most elements,
-  // the one "non-elemental damage" need below says it instead of a row per element)
-  if (Object.keys(resist).length < 4) for (const [e, v] of Object.entries(resist).filter(([e]) => !weak[e])) add({ k: 'avoid', el: e, w: 1.5, why: `${who} resist${names.length > 1 ? '' : 's'} ${e} (${v >= 100 ? 'immune or absorbs' : `${v}%`}).` });
+  for (const [e, { v, who: l }] of Object.entries(weak).sort((x, y) => x[1].v - y[1].v).slice(0, 4))
+    add({ k: 'el', el: e, w: 2 + (v <= -100 ? 1 : 0), why: `${say(l)} ${verb(l, 'takes', 'take')} ${-v}% more ${e} damage.${resist[e] ? ` (${say(resist[e].who)} ${verb(resist[e].who, 'resists', 'resist')} it.)` : ''}` });
+  // (when they resist most elements, the one "non-elemental damage" need below says it instead of a row per element)
+  if (Object.keys(resist).length < 4) for (const [e, { v, who: l }] of Object.entries(resist)) if (!weak[e])
+    add({ k: 'avoid', el: e, w: 1.5, why: `${say(l)} ${verb(l, 'resists', 'resist')} ${e} (${v >= 100 ? 'immune or absorbs' : `${v}%`}).` });
   if (Object.keys(weak).length) add({ k: 'fam', fam: 'imperil', min: 1, w: 1, why: 'Imperil makes the weakness bigger.' });
   // resists most elements: damage with no element (or one it doesn't resist) is what lands
   if (Object.keys(resist).length >= 4) add({ k: 'neutral', w: 2, why: `${who} resist${names.length > 1 ? '' : 's'} ${Object.keys(resist).length} of the 8 elements: bring non-elemental damage and weapons with no element.` });
@@ -574,7 +633,8 @@ function needsFor(bosses, bonus, hasClears = false) {
   const raceWords = [...new Set(bosses.map(b => b.race).filter(Boolean))].join(' / ');
   if (races.length) add({ k: 'race', races, w: 1.5, why: `Race: ${raceWords}. Killers against ${races.join(' and ')} hit harder.` });
   // how they attack
-  const t = bosses.reduce((s, b) => { for (const k of ['phys', 'mag', 'hyb', 'fixed', 'aoe', 'st', 'magST', 'dispel', 'death', 'reflect', 'n']) s[k] = (s[k] || 0) + (b.abil[k] || 0); return s; }, {});
+  const sig = b => JSON.stringify(b.abil.list);
+  const t = bosses.filter((b, i) => !b.abil.n || bosses.findIndex(x => sig(x) === sig(b)) === i).reduce((s, b) => { for (const k of ['phys', 'mag', 'hyb', 'fixed', 'aoe', 'st', 'magST', 'dispel', 'death', 'nocover', 'reflect', 'n']) s[k] = (s[k] || 0) + (b.abil[k] || 0); return s; }, {});
   const dmgN = t.phys + t.mag + t.hyb;
   // how often: the attack split weighted by use (see patternsIn), so an attack it fires every other turn counts for
   // more than three it uses once at an HP threshold
@@ -612,11 +672,19 @@ function needsFor(bosses, bonus, hasClears = false) {
     if (t.reflect) add({ k: 'reflect', w: 2, why: `${bosses.filter(b => b.abil.reflect).map(b => b.name).filter((x, i, l) => l.indexOf(x) === i).join(' and ')} reflect${bosses.filter(b => b.abil.reflect).length > 1 ? '' : 's'} spells: hit with physical attacks, or spells that ignore reflect.` });
     if (t.fixed) add({ k: 'fam', fam: 'heal', min: 3, w: 2.5, why: `${t.fixed} attacks deal fixed or % HP damage, which mitigation does not lower.` });
     if (t.dispel) add({ k: 'fam', fam: 'buffs', min: 2, w: 2, why: 'It removes buffs: bring a buffer who can put them back.' });
+    if (t.nocover) add({ k: 'fam', fam: 'mitig', min: 2, w: 2, why: `${t.nocover} of its attacks ignore cover or provoke: mitigation and healing have to take them.` });
     if (t.death) add({ k: 'fam', fam: 'raise', min: 2, w: 2, why: 'It can KO outright: bring a raise or auto-revive.' });
   } else {
-    add({ k: 'fam', fam: 'ptank', min: 2, w: 2, why: 'Its attacks are not listed on the wiki: a cover tank is the safe pick.' });
-    add({ k: 'fam', fam: 'mitig', min: 2, w: 1.5, why: '' });
-    add({ k: 'fam', fam: 'heal', min: 2, w: 1.5, why: '' });
+    const tip = bosses.map(b => b.abil.tips).find(Boolean);
+    if (tip?.phys) add({ k: 'fam', fam: 'ptank', min: 2, w: 2.5, why: 'The wiki\'s tips say it hits with physical attacks: a physical cover tank takes them.' });
+    if (tip?.mag) add({ k: 'fam', fam: 'mtank', min: 2, w: 2, why: 'The wiki\'s tips say it hits with magic.' });
+    if (!tip?.phys && !tip?.mag) add({ k: 'fam', fam: 'ptank', min: 2, w: 2, why: 'The wiki lists none of its attacks: a cover tank is the safe pick.' });
+    add({ k: 'fam', fam: 'mitig', min: 2, w: tip?.aoe ? 2 : 1.5, why: tip?.aoe ? 'The wiki\'s tips say it hits the whole party.' : '' });
+    add({ k: 'fam', fam: 'heal', min: tip?.fixed ? 3 : 2, w: tip?.fixed ? 2.5 : 1.5, why: tip?.fixed ? 'The wiki\'s tips mention fixed or % HP damage, which mitigation does not lower.' : '' });
+    if (tip?.dispel) add({ k: 'fam', fam: 'buffs', min: 2, w: 2, why: 'The wiki\'s tips say it removes buffs: bring a buffer who can put them back.' });
+    if (tip?.death) add({ k: 'fam', fam: 'raise', min: 2, w: 2, why: 'The wiki\'s tips say it can KO outright: bring a raise or auto-revive.' });
+    if (tip?.ails?.length) add({ k: 'fam', fam: 'status', min: 2, w: 2, ails: tip.ails, why: `The wiki's tips say it inflicts ${tip.ails.join(', ')}.` });
+    if (tip?.breaks) add({ k: 'fam', fam: 'status', min: 1, w: 1.5, why: 'The wiki\'s tips say it lowers your stats: a debuff cleanse helps.' });
   }
   // buffs it gives itself or the other boss, that can be taken off
   const buffers = bosses.filter(b => b.abil.buff >= 50);
@@ -650,6 +718,11 @@ function unitIds(name, byName, nv = false) {
   return ids.map(x => x.id);
 }
 // The "Videos" tables: | user | description | units ("[[A]] x2, [[B]], Friend: [[C]]") | [url YouTube]
+// the nearest heading above a position, for labelling a clear-video table ("Videos (ELT)" -> "ELT")
+function headingBefore(text, pos) {
+  const hs = [...text.slice(0, pos).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)];
+  return hs.length ? cleanWiki(hs[hs.length - 1][2]) : '';
+}
 function clearsIn(text, title, byName) {
   const out = [];
   const v = text.search(/^==\s*Videos?\s*==\s*$/m);
@@ -722,9 +795,116 @@ function bonusUnits(text, byName) {
   return out;
 }
 
+// wiki: today's text of every event page (the build cache in tools/cache/wiki is from 2026-11-30), plus the pages an
+// event without boss boxes points to for its fights ("Main article: [[Scorn of Tiamat]]"). Written to
+// tools/cache/wiki/team-events-wiki.json; buildEvents prefers it to the older caches. Low rate, one request per 50 pages.
+const FRESH = path.join(CACHE, 'wiki', 'team-events-wiki.json');
+const WIKI = 'https://exvius.fandom.com/api.php';
+const UA = 'ffbe-companion-data-build/1.0 (fan reference site; low request rate)';
+const wikiGet = async q => {
+  for (let i = 1; ; i++) {
+    try { const r = await fetch(`${WIKI}?${new URLSearchParams({ format: 'json', ...q })}`, { headers: { 'User-Agent': UA } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return await r.json(); }
+    catch (e) { if (i >= 4) throw e; await new Promise(r => setTimeout(r, 1500 * i)); }
+  }
+};
+async function wikiFetch(titles) {
+  const out = {}, alias = {};
+  for (let i = 0; i < titles.length; i += 50) {
+    const j = await wikiGet({ action: 'query', prop: 'revisions', rvprop: 'content|timestamp', rvslots: 'main', redirects: '1', titles: titles.slice(i, i + 50).join('|') });
+    for (const n of [...(j.query?.normalized || []), ...(j.query?.redirects || [])]) alias[n.from] = n.to;
+    for (const p of Object.values(j.query?.pages || {})) if (p.revisions) out[p.title] = { text: p.revisions[0].slots.main['*'], at: p.revisions[0].timestamp };
+    if (i % 500 === 0) log('wiki', `${Math.min(i + 50, titles.length)}/${titles.length}`);
+    await new Promise(r => setTimeout(r, 350));
+  }
+  for (const t of titles) { let r = t, n = 0; while (alias[r] && n++ < 3) r = alias[r]; if (r !== t && out[r]) out[t] = out[r]; }
+  return out;
+}
+async function category(cat) {
+  const titles = []; let cont = {};
+  do { const j = await wikiGet({ action: 'query', list: 'categorymembers', cmtitle: `Category:${cat}`, cmlimit: '500', cmtype: 'page', ...cont }); titles.push(...j.query.categorymembers.map(m => m.title)); cont = j.continue || null; } while (cont);
+  return titles;
+}
+const linkedFights = text => /\{\{\s*Boss Infobox/i.test(text) ? [] : [...new Set([...text.matchAll(/(?:Main article|See)\s*:?\s*'*\s*\[\[([^\]|#]+)/gi)].map(m => m[1].trim())
+  .filter(t => !/^(Talk|Category|File|User):|^Mechanics$|\/Story$/i.test(t)))];
+async function wiki() {
+  const ix = await readJson(path.join(DATA, 'events-index.json'));
+  const titles = new Set([...(await category('Events')), ...(await category('Clash of Wills')), ...(await category('Events/JP'))]);
+  for (const [key, r] of Object.entries(ix.rows)) titles.add((await readJson(path.join(DATA, 'events', `${key}.json`)).catch(() => null))?.wikiTitle || r[0]);
+  log('wiki: event pages', titles.size);
+  const pages = await wikiFetch([...titles]);
+  const more = [...new Set(Object.values(pages).flatMap(p => linkedFights(p.text)))].filter(t => !pages[t]);
+  log('wiki: pages they point to for their fights', more.length);
+  Object.assign(pages, await wikiFetch(more));
+  await writeJson(FRESH, { fetched: new Date().toISOString(), pages });
+  log(`wiki: ${Object.keys(pages).length} pages saved`);
+}
+
+/* An event page's battles, strategy and clear teams, for the event page (data/battles/<key>.json):
+   battles: [{ label, energy, waves, gil, exp, rank, boss, clear: [reward], missions: [[text, [reward]]] }] from each
+   {{Battle Infobox}}; strategy: the Strategy / Tips / Guide bullets; teams: [[who, what, [[unit name, id|null, friend]]]]
+   from the clear-video table. A reward is [name, count, kind ('i' item, 'u' unit, 'l' lapis, '' unknown), id, icon, rarity];
+   a team unit is [name, id, icon, friend]. Icons are stored so the event page needs no big index. */
+function battlesOf(text, look) {
+  // templates ({{Item|X|n}}, {{Lapis|n}}, {{Ability|X|n}} = materia, {{Karma|n}}...) and plain links ([[King Metal
+  // Minituar]]), each with a count inside or after it ("(2)", "x3"); {{Rarity|4}} [[Trust Moogle]] is a unit at that rarity
+  const reward = v => {
+    const out = [];
+    let rar = null;
+    for (const m of String(v || '').matchAll(/\{\{\s*([^|}]+?)\s*(?:\|([^}]*))?\}\}|\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/g)) {
+      const after = v.slice(m.index + m[0].length).match(/^\s*(?:\(([\d,]+)\)|[x×]\s*([\d,]+))/i), cnt = after ? num(after[1] || after[2]) : 0;
+      if (m[3]) { // a link: a unit, else an item
+        const name = m[3].trim();
+        out.push(look.unitId(name) ? look.unit(name, rar) : look.item(name, cnt || 1)); rar = null; continue;
+      }
+      const t = m[1].trim().toLowerCase(), args = (m[2] || '').split('|').map(x => x.trim());
+      if (t === 'rarity') { rar = args[0]; continue; }
+      if (t === 'lapis') out.push(['Lapis', num(args[0]) || cnt || 1, 'l', null, '']);
+      else if (/^(item|currency|ability|materia|equip)$/.test(t)) out.push(look.item(args[0], num(args[1] || 0) || cnt || 1));
+      else if (!/^(icon|sprite|tip|\?)$/.test(t)) out.push(look.item(m[1].trim(), num(args[0] || 0) || cnt || 1));
+    }
+    if (!out.length && cleanWiki(v) && !/^[-–—?]+$/.test(cleanWiki(v))) out.push([cleanWiki(v), 1, '']);
+    return out;
+  };
+  const tabs = [...text.matchAll(/<tabber>[\s\S]*?<\/tabber>/gi)].map(m => ({ s: m.index, e: m.index + m[0].length }));
+  const battles = templates(text, 'Battle Infobox').map(b => {
+    const f = fields(b.body), tab = tabs.find(t => t.s < b.start && b.end <= t.e);
+    const tabName = tab ? (text.slice(tab.s, b.start).match(/(?:^|\|-\||<tabber>)\s*([^=\n|<>]{1,40}?)=\s*(?:<onlyinclude>)?\s*$/)?.[1] || '').trim() : '';
+    const head = [...text.slice(0, b.start).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)].pop()?.[2] || '';
+    const label = cleanWiki(f.difficulty) || tabName || (/^battle info|^treasure map/i.test(cleanWiki(head)) ? '' : cleanWiki(head));
+    const missions = [];
+    for (let i = 1; i <= 12; i++) if (cleanWiki(f[`mission-${i}`])) missions.push([cleanWiki(f[`mission-${i}`]), reward(f[`reward-${i}`])]);
+    return { label, energy: num(f.energy) || null, waves: num(f.battle) || null, gil: num(f.gil) || null, exp: num(f['unit-exp']) || null, rank: num(f['rank-exp']) || null,
+      boss: cleanWiki(f.boss) || null, clear: reward(f['clear-bonus']), missions };
+  });
+  const strategy = [];
+  for (const sec of text.split(/^(?==+[^=\n]+=+\s*$)/m)) {
+    const hd = sec.match(/^=+\s*([^=\n]+?)\s*=+/)?.[1] || '';
+    if (!/strateg|tips|guide/i.test(hd) || /^boss/i.test(hd)) continue;
+    for (const m of sec.matchAll(/^(\*+)\s*(.+)$/gm)) {
+      const t = cleanWiki(m[2]);
+      if (/^\s*\[https?:\/\/[^\]]*\]\s*\.?\s*$/.test(m[2])) continue; // only a link to another site: nothing to read here
+      if (t && !/testimonial|^see talk/i.test(t) && strategy.length < 30) strategy.push((m[1].length > 1 ? '  ' : '') + t.slice(0, 400));
+    }
+  }
+  const teams = [];
+  for (const m of text.matchAll(/\{\|[^\n]*\n!([^\n]*\bUnits\b[^\n]*)\n([\s\S]*?)\n\|\}/g)) {
+    const cols = m[1].split('!!').map(c => cleanWiki(c.replace(/^[^|]*\|(?!\|)/, '')).toLowerCase());
+    for (const row of m[2].split(/\n\|-[^\n]*/)) {
+      const cells = row.split(/\n\|/).slice(1).map(c => c.trim());
+      const get = k => cells[cols.findIndex(c => c.startsWith(k))] || '';
+      const u = get('units');
+      const units = [...u.matchAll(/(Friend:\s*)?\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/gi)].map(x => { const id = look.unitId(x[2].trim()); return [x[2].trim(), id, id ? look.unitIcon(id) : '', x[1] ? 1 : 0]; });
+      if (units.length && teams.length < 25) teams.push([cleanWiki(get('user')), cleanWiki(get('desc')).replace(/^\|\s*/, ''), units]);
+    }
+  }
+  return battles.length || strategy.length || teams.length ? { battles, strategy, teams } : null;
+}
+const hpOfBox = box => num(String(fields(box).hp || '').replace(/[^\d]/g, '')) || 0;
 async function buildEvents() {
-  const [ix, wikiGl, wikiJp, uidx] = await Promise.all([readJson(path.join(DATA, 'events-index.json')), readJson(path.join(CACHE, 'wiki', 'events.json')),
-    readJson(path.join(CACHE, 'wiki', 'events-jp.json')).catch(() => ({})), readJson(path.join(DATA, 'units.json'))]);
+  const [ix, wikiGl, wikiJp, uidx, fresh] = await Promise.all([readJson(path.join(DATA, 'events-index.json')), readJson(path.join(CACHE, 'wiki', 'events.json')),
+    readJson(path.join(CACHE, 'wiki', 'events-jp.json')).catch(() => ({})), readJson(path.join(DATA, 'units.json')), readJson(FRESH).catch(() => ({ pages: {} }))]);
+  log(fresh.fetched ? `events: wiki text fetched ${fresh.fetched.slice(0, 10)}` : 'events: no fresh wiki fetch (run "wiki" first); using the build cache');
+  const page = t => fresh.pages[t]?.text ?? wikiGl[t] ?? wikiJp[t];
   const byName = new Map();
   const at = k => uidx.fields.indexOf(k);
   for (const [id, r] of Object.entries(uidx.rows)) {
@@ -732,47 +912,105 @@ async function buildEvents() {
     if (!byName.has(k)) byName.set(k, []);
     byName.get(k).push({ id, nv: r[at('rarity')] === 'NV' || String(r[at('maxRarity')]).startsWith('NV'), nvOnly: r[at('rarity')] === 'NV' });
   }
-  await fs.mkdir(path.join(DATA, 'team-events'), { recursive: true });
-  const rows = {};
-  let bossN = 0, abilN = 0, bonusN = 0, clearN = 0;
+  // name -> record, for event rewards and clear teams (Global first; a unit's Brave Shift form never stands for it)
+  const items = await readJson(path.join(DATA, 'items.json')), iAt = k => items.fields.indexOf(k), itemByName = new Map();
+  for (const [key, r] of Object.entries(items.rows).sort((a, b) => (a[1][iAt('server')] === 'GL' ? 0 : 1) - (b[1][iAt('server')] === 'GL' ? 0 : 1))) {
+    const k = String(r[iAt('name')]).toLowerCase(); if (!itemByName.has(k)) itemByName.set(k, key);
+  }
+  const unitByName = new Map();
+  for (const [id, r] of Object.entries(uidx.rows)) { const k = String(r[at('name')]).toLowerCase(); if (!uidx.shiftOf?.[id] && !unitByName.has(k)) unitByName.set(k, id); }
+  const look = {
+    item: (name, n) => { const key = itemByName.get(String(name || '').toLowerCase()); return key ? [items.rows[key][iAt('name')], n, 'i', key, items.rows[key][iAt('icon')] || ''] : [cleanWiki(name), n, '']; },
+    unitId: name => unitByName.get(name.toLowerCase()) || null,
+    unitIcon: id => uidx.rows[id][at('icon')] || '',
+    unit: (name, r) => { const id = unitByName.get(name.toLowerCase()); return [name, 1, id ? 'u' : '', id || null, id ? uidx.rows[id][at('icon')] || '' : '', r || null]; },
+  };
+  await fs.mkdir(path.join(DATA, 'battles'), { recursive: true });
+  const battleKeys = new Set();
+  // pass 1: every boss box with the attacks written under it
+  const events = [], library = new Map(); // boss name -> [{ key, title, list, pattern }] for bosses the wiki lists twice
   for (const [key, r] of Object.entries(ix.rows)) {
     const ev = await readJson(path.join(DATA, 'events', `${key}.json`)).catch(() => null);
     const title = ev?.wikiTitle || r[0];
-    const text = wikiGl[title] || wikiJp[title];
+    const text = page(title);
     if (!text) continue;
-    const boxes = templates(text, 'Boss Infobox');
+    const bat = battlesOf(text, look);
+    if (bat) { await writeJson(path.join(DATA, 'battles', `${key}.json`), bat); battleKeys.add(key); }
     const bonus = bonusUnits(text, byName);
-    if (!boxes.length && !bonus.length) continue;
-    // a box owns the {{mstable}} rows between it and the next box (or the next level-2 heading)
+    const sources = [[text, ''], ...linkedFights(text).map(t => [page(t), t]).filter(([x]) => x && /\{\{\s*Boss Infobox/i.test(x))];
     const groups = [];
-    boxes.forEach((b, i) => {
-      const next = i + 1 < boxes.length ? boxes[i + 1].start : text.length;
-      // the region ends at the next level-2 heading that isn't the boss's own "== Abilities ==", or at Strategy / Tips / Videos
-      const h2m = [...text.slice(b.end).matchAll(/\n(=+)\s*([^=\n]+?)\s*\1\s*(?=\n)/g)].find(h => (h[1].length === 2 && !NOT_A_FIGHT.test(cleanWiki(h[2])) || /^(strategy|tips|notes|videos|references)$/i.test(cleanWiki(h[2]))));
-      const stop = Math.min(next, h2m ? b.end + h2m.index : text.length);
-      const abil = abilitiesIn(text.slice(b.end, stop));
-      const boss = bossOf(b.body, abil, patternsIn(text.slice(b.end, stop)));
-      const label = headingBefore(text, b.start) || 'Boss';
-      let g = groups.find(x => x.label === label);
-      if (!g) groups.push(g = { label, bosses: [] });
-      g.bosses.push(boss);
-      bossN++; abilN += abil.length;
-    });
+    for (const [src, from] of sources) {
+      const boxes = templates(src, 'Boss Infobox');
+      const names = new Set(boxes.map(b => cleanWiki(fields(b.body).name).toLowerCase()));
+      const tabs = [...src.matchAll(/<tabber>[\s\S]*?<\/tabber>/gi)].map(m => ({ s: m.index, e: m.index + m[0].length }));
+      boxes.forEach(b => {
+        // a box inside <tabber> (Base / Broken forms of one boss) owns what follows the whole tabber
+        const tab = tabs.find(t => t.s < b.start && b.end <= t.e);
+        const from0 = tab ? tab.e : b.end;
+        const next = boxes.find(x => x.start >= from0)?.start ?? src.length;
+        const h2 = src.slice(from0).search(/\n==[^=]/);
+        const seg = src.slice(from0, Math.min(next, h2 >= 0 ? from0 + h2 : src.length));
+        const form = tab ? (src.slice(tab.s, b.start).match(/(?:^|\|-\|)\s*([^=\n|<>]{1,30}?)=\s*$/)?.[1] || '').trim() : '';
+        const label = [from, groupLabel(src, b.start, names)].filter(Boolean).join(': ') || 'Boss';
+        let g = groups.find(x => x.label === label);
+        if (!g) groups.push(g = { label, raw: [] });
+        const abil = abilitiesIn(seg);
+        const pat = patternsIn(seg);
+        g.raw.push({ box: b.body, abil, pat, form: /^(base|normal|default)$/i.test(form) ? '' : form });
+        const name = cleanWiki(fields(b.body).name).toLowerCase();
+        if (abil.list.length) { if (!library.has(name)) library.set(name, []); library.get(name).push({ key, title: r[0], label, hp: hpOfBox(b.body), pat, ...abil }); }
+      });
+    }
+    if (!groups.length && !bonus.length) continue;
+    events.push({ key, r, title, groups, bonus });
+  }
+  // pass 2: a boss with no attacks listed takes them from where the wiki lists the same boss: another difficulty on the
+  // same page, a rerun, the Japan page; said on the page, with a link to that event
+  const base = t => t.replace(/\/JP$|\s*\((?:Update|Rerun|JP)\)$/i, '').trim();
+  await fs.mkdir(path.join(DATA, 'team-events'), { recursive: true });
+  const rows = {};
+  const n = { boss: 0, listed: 0, borrowed: 0, tips: 0, none: 0, pattern: 0, bonus: 0, linked: 0, clears: 0 };
+  for (const { key, r, title, groups: raw, bonus } of events) {
+    const text = page(title);
+    let tips;
+    const groups = raw.map(g => ({ label: g.label, bosses: g.raw.map(({ box, abil, pat, form }) => {
+      let use = abil, from = null, usePat = pat;
+      if (!abil.list.length) {
+        const cands = library.get(cleanWiki(fields(box).name).toLowerCase()) || [];
+        // the same page's other difficulty first, then the same event (rerun, Japan page, update); else the same name with HP within 10x, so a common name
+        // ("Behemoth", "Captain") doesn't lend another monster's attacks
+        const hp = hpOfBox(box), nm = cleanWiki(fields(box).name);
+        const near = c => (hp && c.hp ? Math.abs(Math.log10(hp / c.hp)) <= 1 : /\s/.test(nm)); // no HP to compare: only a two-word name
+        const pick = cands.find(c => c.key === key) || cands.find(c => base(c.title) === base(r[0])) || cands.filter(near).sort((x, y) => y.list.length - x.list.length)[0];
+        if (pick) { use = { list: pick.list, pattern: abil.pattern.length ? abil.pattern : pick.pattern }; from = [pick.key, pick.title, pick.label]; if (!pat.has) usePat = pick.pat; }
+      }
+      const boss = bossOf(box, use.list, use.pattern, form, usePat);
+      if (from) boss.abil.from = from;
+      else if (!use.list.length && (tips ??= tipsOf(text) || false)) boss.abil.tips = tips;
+      n.boss++; if (abil.list.length) n.listed++; else if (from) n.borrowed++; else if (boss.abil.tips) n.tips++; else n.none++; if (use.pattern.length) n.pattern++;
+      return boss;
+    }) }));
+    // the wiki's clear videos and strategy notes: shown under the event, and their units are a need of their own
     const clears = clearsIn(text, title, byName), strategy = strategyIn(text, byName);
     for (const g of groups) g.needs = needsFor(g.bosses, bonus, clears.length + strategy.units.length > 0);
-    if (bonus.length) bonusN++;
-    if (clears.length) clearN++;
+    if (bonus.length) n.bonus++;
+    if (clears.length) n.clears++;
+    if (raw.some(g => g.label.includes(': ') && page(g.label.split(': ')[0]))) n.linked++;
     await writeJson(path.join(DATA, 'team-events', `${key}.json`), { key, title: r[0], wiki: title, groups, bonus,
       ...(clears.length ? { clears } : {}), ...(strategy.lines.length ? { strategy: strategy.lines } : {}), ...(strategy.units.length ? { strategyUnits: strategy.units } : {}) });
     const races = [...new Set(groups.flatMap(g => g.bosses.flatMap(b => b.races)))];
     const weak = [...new Set(groups.flatMap(g => g.bosses.flatMap(b => Object.entries(b.res).filter(([, v]) => typeof v === 'number' && v < 0).map(([e]) => e))))];
-    rows[key] = [r[0], r[1], r[3], r[5], groups.length, groups.reduce((n, g) => n + g.bosses.length, 0), bonus.length, weak.join(','), races.join(','), groups.map(g => g.label).join('|')];
+    rows[key] = [r[0], r[1], r[3], r[5], groups.length, groups.reduce((m, g) => m + g.bosses.length, 0), bonus.length, weak.join(','), races.join(','), groups.map(g => g.label).join('|')];
   }
+  for (const f of await fs.readdir(path.join(DATA, 'battles'))) if (!battleKeys.has(f.replace(/\.json$/, ''))) await fs.unlink(path.join(DATA, 'battles', f));
+  log(`battles: ${battleKeys.size} event pages with battles, strategy or clear teams (data/battles)`);
+  // an event whose boss data went away leaves no stale file behind
+  for (const f of await fs.readdir(path.join(DATA, 'team-events'))) if (!rows[f.replace(/\.json$/, '')]) await fs.unlink(path.join(DATA, 'team-events', f));
   await writeJson(path.join(DATA, 'team-events.json'), {
     about: 'Events whose wiki page has boss infoboxes or a Unit Bonus table, read by tools/ffbe-team.mjs.',
     fields: ['title', 'server', 'start', 'banner', 'groups', 'bosses', 'bonus', 'weak', 'races', 'labels'], rows,
   });
-  log(`events: ${Object.keys(rows).length} with boss data, ${bossN} bosses, ${abilN} boss attacks, ${bonusN} with bonus units, ${clearN} with clears`);
+  log(`events: ${Object.keys(rows).length} with boss data (${n.linked} via linked pages), ${n.boss} bosses: ${n.listed} with attacks on their page, ${n.borrowed} borrowed from another page, ${n.tips} read from the page's tips, ${n.none} with nothing on the wiki; ${n.pattern} with an attack pattern; ${n.bonus} with bonus units, ${n.clears} with clears`);
 }
 
 /* =========================================================
@@ -864,4 +1102,5 @@ else if (step === 'build') { await buildUnits(); await buildTags(); await buildE
 else if (step === 'tags') await buildTags();
 else if (step === 'units') { await buildUnits(); await buildTags(); }
 else if (step === 'events') await buildEvents();
-else console.log('usage: node tools/ffbe-team.mjs art | build | units | events');
+else if (step === 'wiki') await wiki();
+else console.log('usage: node tools/ffbe-team.mjs art | build | units | events | wiki');

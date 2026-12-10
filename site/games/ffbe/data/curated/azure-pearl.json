@@ -141,7 +141,8 @@
       "method": "event",
       "listedOnly": true,
       "label": "Dark Visions - The Advent of Chaos",
-      "text": "The wiki lists this as a source, but its reward tables don't record the amount."
+      "text": "The wiki lists this as a source, but its reward tables don't record the amount. (A monthly series on Global, 32 runs from 23 Apr 2020; this links its first run.)",
+      "event": "dark-visions-the-advent-of-chaos"
     }
   ],
   "jpNote": {

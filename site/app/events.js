@@ -1,7 +1,7 @@
 // events.js: event banners (Global + Japan) and exchange shops, both linked to the items they give.
 // Data: data/events-index.json + data/events/<key>.json, data/shops.json (built by tools/ffbe-items.mjs).
-import { G, load, rows, h, img, fmt, store, edgeFade } from './core.js';
-import { section, why, pill, quick, fold, jumpBar, sourcesBlock, archiveNote, notFound, filterPanel } from './views.js';
+import { G, load, rows, h, img, fmt, store, cmp, endless } from './core.js';
+import { section, why, pill, quick, fold, jumpBar, sourcesBlock, archiveNote, notFound, filterSheet, getCard, plateArt } from './views.js';
 import { itemIndex, itemIcon } from './items.js';
 import * as O from './offline.js';
 
@@ -34,6 +34,43 @@ export function bannerImg(src, alt, eager, title, sub) {
   if (src) return img(src, alt, { w: 640, h: 240, cls: 'ban', eager });
   return h('span.ban.ban-ph', { 'aria-hidden': 'true' }, title ? h('span.bp-t', title) : null, sub ? h('span.bp-s', sub) : null);
 }
+/* ---------- "How to get" cards for shops and events, shared by unit, item and vision card pages (both sides) ----------
+   Shops: the shop's event banner (or the event's, or a plate with its currency), linked to the shop page (or the
+   currency's item page when the shop has no page), the price with the currency icon, and a link to earn the currency.
+   list: [{ shop: currency key, shopName?, price, amount?, server?, limit?, resetMonths?, tag?, title? }] */
+const CJK_RE = /[぀-ヿ㐀-鿿]/;
+export async function shopCards(list) {
+  const [shops, evs, idx] = await Promise.all([shopIndex(), eventIndex(), itemIndex(), eventArt()]);
+  const S = new Map(shops.map(s => [s.id, s])), E = new Map(evs.map(e => [e.id, e]));
+  return (list || []).map(x => {
+    const s = S.get(x.shop), ev = s?.event ? E.get(s.event) : null, cur = idx.byKey.get(x.shop);
+    // an English currency name: the item's, else the shop's, else the label the source gave
+    const curName = [cur?.name, s?.name, x.shopName, x.currencyName].find(n => n && !CJK_RE.test(n)) || cur?.name || x.shopName || 'currency';
+    // a real shop name ("EX Coin Shop", "Fragment Select Exchange") is kept; a currency name gets " shop" added
+    const title = x.title || (/(shop|exchange)$/i.test(x.shopName || '') && !CJK_RE.test(x.shopName) ? x.shopName : `${curName} shop`);
+    const href = s ? `#/shop/${x.shop}` : cur ? `#/item/${x.shop}` : null;
+    const curIcon = n => itemIcon(cur || { icon: s?.icon, category: 'Coin & token' }, n);
+    const art = s?.banner ? bannerImg(s.banner, '') : ev && artFor(ev.id, ev.banner) ? bannerImg(artFor(ev.id, ev.banner), '') : plateArt(curIcon(48), title);
+    const unlimited = !x.limit || x.limit >= 1e6;
+    return getCard({ tag: x.tag || 'Shop', tone: 'gold', href, art, title,
+      badges: [x.server ? pill(serverLabel(x.server), x.server === 'JP' ? 'red' : 'blue') : null],
+      meta: [ev ? ev.title : s ? 'Not tied to a single event' : null, ev?.start ? fmt.date(ev.start, true) : null].filter(Boolean).join(' · ') || null,
+      // (an offline shop can record a price without its currency: say so rather than guess)
+      pills: [!x.shop && !x.currencyName ? pill(`${fmt.num(x.price)} · currency not recorded`, 'steel') : h('span.pill.costpill', { 'data-tone': 'gold' }, curIcon(18), h('b', fmt.num(x.price)), ` ${curName}`),
+        (x.amount || x.count) > 1 ? pill(`gives ×${fmt.num(x.amount || x.count)}`, 'steel') : null,
+        x.limit && !unlimited ? pill(`limit ${fmt.num(x.limit)}${x.resetMonths ? ` per ${x.resetMonths} mo` : ''}`, 'steel') : null],
+      extra: cur ? h('p.get-x', h('a.linkbtn', { href: `#/item/${x.shop}` }, `How to earn ${curName}`)) : null });
+  });
+}
+// events that gave or sold an item (an item's g.events), as cards linked to the event page
+export function eventCards(events) {
+  return (events || []).map(e => getCard({ tag: KIND[e.kind]?.label || 'Event', tone: KIND[e.kind]?.tone || 'nv', href: `#/event/${e.ev}`,
+    art: bannerImg(artFor(e.ev, e.banner), '', false, e.title), title: e.title,
+    badges: [e.server ? pill(serverLabel(e.server), e.server === 'JP' ? 'red' : 'blue') : null],
+    meta: e.start ? fmt.date(e.start, true) : null,
+    pills: [e.n > 1 ? pill(`×${fmt.num(e.n)}`, 'gold') : null, e.price ? pill(`${fmt.num(e.price.n)} ${e.price.name}`, 'steel') : null, e.pct != null ? pill(`${e.pct}%`, 'nv') : null],
+    note: e.ctx || null }));
+}
 function dateRange(a, b) {
   if (!a) return 'Dates not recorded';
   return b ? `${fmt.date(a, true)} – ${fmt.date(b, true)}` : fmt.date(a, true);
@@ -56,11 +93,9 @@ export async function eventsView() {
     const q = st.q.trim().toLowerCase();
     shown = list.filter(e => (!st.server || e.servers.split(',').includes(st.server)) && (!st.type || e.type === st.type)
       && (!st.year || e.start.startsWith(st.year)) && (!st.has || e.kinds.split(',').includes(st.has)) && (!q || e.title.toLowerCase().includes(q)))
-      .sort((a, b) => (b.start || '0').localeCompare(a.start || '0') || a.title.localeCompare(b.title));
-    grid.replaceChildren(); drawn = 0; more();
-    const bits = [st.server && serverLabel(st.server), st.type, st.year, st.has && KIND[st.has].label, st.q && `"${st.q}"`].filter(Boolean);
-    count.replaceChildren(...[`${fmt.num(shown.length)} of ${fmt.num(list.length)} events`, bits.length ? h('span.dim', ` · ${bits.join(' · ')}`) : null,
-      bits.length ? h('button.linkbtn', { type: 'button', onclick() { Object.assign(st, { server: null, type: null, year: null, has: null, q: '' }); input.value = ''; save(); fp.redraw(); apply(); } }, 'Clear') : null].filter(Boolean));
+      .sort((a, b) => cmp(b.start || '0', a.start || '0') || cmp(a.title, b.title));
+    grid.replaceChildren(); drawn = 0; more(); recheck();
+    count.replaceChildren(...[`${fmt.num(shown.length)} of ${fmt.num(list.length)} events`, st.q ? h('span.dim', ` · matching "${st.q}"`) : null].filter(Boolean));
     if (!shown.length) grid.append(h('div.empty', h('p', 'No event matches these filters.')));
   };
   const more = () => {
@@ -73,14 +108,14 @@ export async function eventsView() {
         h('span.ecard-m', [e.type, dateRange(e.start, e.end)].filter(Boolean).join(' · ')),
         h('span.ecard-p', e.servers.split(',').map(s => pill(serverLabel(s), s === 'JP' ? 'red' : 'blue')), e.items ? pill(`${e.items} items`, 'gold') : null, seriesPill(e.id, e.banner))))));
   };
-  new IntersectionObserver(es => { if (es[0].isIntersecting && drawn < shown.length) more(); }, { rootMargin: '1200px' }).observe(sentinel);
+  const recheck = endless(sentinel, () => drawn < shown.length && (more(), true));
 
-  const fp = filterPanel([
+  const fp = filterSheet([
     { key: 'server', label: 'Server', opts: () => [['GL', 'Global'], ['JP', 'Japan']] },
     { key: 'has', label: 'Has', opts: () => ORDER.map(k => [k, KIND[k].label]) },
     { key: 'year', label: 'Year', opts: () => years.map(y => [y, y]) },
     { key: 'type', label: 'Type', opts: () => types.map(t => [t, `${t} ${typeCounts[t]}`]) },
-  ], st, () => { save(); apply(); }, { cap: 12 });
+  ], st, () => { save(); apply(); }, () => shown.length, { noun: 'events' });
   const input = h('input.search-in.local', { type: 'search', placeholder: 'Filter events by name', 'aria-label': 'Filter events', enterkeyhint: 'search' });
   input.value = st.q;
   let t;
@@ -90,7 +125,7 @@ export async function eventsView() {
   return h('div.page',
     h('h1.page-title', 'Events'),
     why('Every event the wiki recorded on Global and Japan, newest first. Open one for its rewards, shop stock, drops and published rates; every item links to its own page.'),
-    h('div.fbar', input), fp.el, count, grid, sentinel);
+    h('div.fbar.fs-bar', input, fp.button), fp.bar, count, grid, sentinel);
 }
 
 /* =========================================================
@@ -99,7 +134,7 @@ export async function eventsView() {
 export async function eventView(key) {
   const alias = (await load('data/event-alias.json')) || {};
   const k = alias[key] || key;
-  const [ev] = await Promise.all([load(`data/events/${k}.json`), eventArt()]);
+  const [ev, bat, te] = await Promise.all([load(`data/events/${k}.json`), load(`data/battles/${k}.json`), load(`data/team-events/${k}.json`), eventArt()]);
   if (!ev) return notFound('event');
   const byKind = Object.fromEntries(ORDER.map(x => [x, ev.sections.filter(s => s.kind === x)]));
   const total = new Set(ev.sections.flatMap(s => s.rows.map(r => r.key))).size;
@@ -135,12 +170,48 @@ export async function eventView(key) {
       h('ul.xlist', fold(sec.rows.map(row), 15, 'entries'))));
   });
   const nav = ORDER.filter(x => byKind[x].length).map(x => [`k-${x}`, KIND[x].label]);
+  // the fight itself, from the same wiki page (tools/ffbe-team.mjs: data/battles, data/team-events)
+  const fights = fightSections(k, bat, te);
   return h('div.page.entity',
     archiveNote(), hero, answers,
-    secs.length ? jumpBar([...nav, ['sources', 'Sources']]) : null,
+    secs.length || fights.nav.length ? jumpBar([...fights.nav, ...nav, ['sources', 'Sources']]) : null,
+    fights.secs,
     secs.length ? h('div.evsecs', secs) : section('none', 'Items', 'steel', h('p.ab-t', 'The wiki page for this event lists no items in a form we can read (often a story event whose rewards are on separate quest pages).')),
-    sourcesBlock([{ label: `FFBE Wiki: ${ev.wikiTitle}`, url: ev.url, read: '2026-11-30' }, { label: 'FFBE Wiki: Update Schedule (dates)', url: 'https://exvius.fandom.com/wiki/Update_Schedule', read: '2026-11-30' }],
-      'Event items, prices and rates are read from the wiki page. Dates come from the page or the Update Schedule.'));
+    sourcesBlock([{ label: `FFBE Wiki: ${ev.wikiTitle}`, url: ev.url, read: bat || te ? '2026-12-09' : '2026-11-30' }, { label: 'FFBE Wiki: Update Schedule (dates)', url: 'https://exvius.fandom.com/wiki/Update_Schedule', read: '2026-11-30' }],
+      'Event items, prices and rates, battles, missions, bosses, strategy and clear teams are read from the wiki page. Dates come from the page or the Update Schedule.'));
+}
+
+// Battles (energy, waves, missions and their rewards), bosses (with a link to build a team for them), the wiki's
+// strategy, and the teams players cleared it with. Each part only when the page has it.
+function fightSections(key, bat, te) {
+  const el = id => G.cfg.elements.find(e => e.id === id) || { id, label: id };
+  const reward = ([name, n, kind, id, icon, rar]) => {
+    const pic = kind === 'l' ? img(G.cfg.currency.premium.icon, '', { w: 24, h: 24 }) : icon ? img(icon, '', kind === 'u' ? { w: 42, h: 28 } : { w: 24, h: 24, cls: 'ic' }) : null;
+    const text = h('span', rar ? `${rar}★ ` : '', name, n > 1 ? h('b.num', ` ×${fmt.num(n)}`) : '');
+    return kind === 'i' || kind === 'u' ? h('a.ilink.rw', { href: `#/${kind === 'i' ? 'item' : 'unit'}/${id}` }, pic, text) : h('span.ilink.rw', pic, text);
+  };
+  const battle = b => h('article.evbattle',
+    b.label ? h('h3.sub', b.label) : null,
+    h('p.small', [b.energy && `${b.energy} energy`, b.waves && `${b.waves} battle${b.waves > 1 ? 's' : ''}`, b.gil && `${fmt.num(b.gil)} gil`, b.exp && `${fmt.num(b.exp)} unit EXP`, b.rank && `${fmt.num(b.rank)} rank EXP`].filter(Boolean).join(' · ')),
+    b.boss ? h('p.small', h('span.dim', 'Boss: '), b.boss) : null,
+    b.missions.length ? h('ol.evmiss', b.missions.map(([t, r]) => h('li', h('span.evm-t', t), h('span.evm-r', r.length ? r.map(reward) : h('span.dim', 'no reward listed'))))) : null,
+    b.clear.length ? h('p.small', h('span.dim', 'Clear bonus: '), b.clear.map(reward)) : null);
+  const els = (res, weak) => Object.entries(res).filter(([, v]) => (weak ? typeof v === 'number' && v < 0 : v === 'null' || v >= 50)).map(([e]) => img(el(e).icon, `${weak ? 'Weak to' : 'Resists'} ${el(e).label}`, { w: 20, h: 20, cls: 'elic' }));
+  const boss = b => h('li.evboss', h('b', b.name), b.race ? [' ', pill(b.race, 'violet')] : null, b.hp ? h('span.small', ' ', h('b.num', fmt.compact(b.hp)), ' HP') : null,
+    els(b.res, true).length ? h('span.small', ' · weak ', els(b.res, true)) : null, els(b.res, false).length ? h('span.small', ' · resists ', els(b.res, false)) : null,
+    b.abil.n ? h('span.small.dim', ` · ${b.abil.n} attacks listed`) : null);
+  const secs = [], nav = [];
+  const add = (id, title, label, tone, ...kids) => { secs.push(section(id, title, tone, ...kids)); nav.push([id, label]); };
+  if (bat?.battles.length) add('ev-battles', 'Battles and missions', 'Battles', 'gold', fold(bat.battles.map(battle), 4, 'battles'));
+  if (te?.groups.length) add('ev-bosses', 'Bosses', 'Bosses', 'red', te.groups.map(g => [te.groups.length > 1 ? h('h3.sub', g.label) : null, h('ul.evbosses', g.bosses.map(boss))]),
+    h('p', h('a.btn.sm.gold', { href: `#/team?ev=${key}` }, 'Build a team for this event'), ' ', h('span.small.dim', 'attacks, how it fights and what to bring are in the Team Builder')));
+  if (bat?.strategy.length) add('ev-strategy', 'Strategy (from the wiki)', 'Strategy', 'cyan', h('ul.evstrat', bat.strategy.map(l => h('li', { class: l.startsWith('  ') ? 'ind' : null }, l.trim()))));
+  if (bat?.teams.length) add('ev-teams', 'Clear teams (from the wiki)', 'Clear teams', 'green', why('Parties players cleared it with, from the wiki page\'s video table.'),
+    h('ul.evteams', fold(bat.teams.map(([who, what, units]) => h('li', h('span.evteam-u', units.map(([name, id, icon, friend]) => {
+      const pic = icon ? img(icon, name, { w: 42, h: 28 }) : h('span', name);
+      return h(id ? 'a.evtu' : 'span.evtu', { href: id ? `#/unit/${id}` : null, title: friend ? `${name} (friend)` : name, class: friend ? 'friend' : null }, pic);
+    })), h('span.small', what || 'Clear', who ? h('span.dim', ` · ${who}`) : null))), 6, 'teams')));
+  return { secs, nav };
 }
 
 /* =========================================================
@@ -150,14 +221,16 @@ const TYPE_LABEL = { UNIT: 'Units', ITEM: 'Items', EQUIP: 'Equipment', MATERIA: 
 export async function shopsView() {
   const list = await shopIndex();
   const st = Object.assign({ kind: null, server: null, type: null, q: '' }, store.get('shops.filter', {}));
+  let nShown = 0; // for the filter sheet's "Show N shops"
   const grid = h('div.sgrid'), count = h('p.status-line', { role: 'status' });
   const save = () => store.set('shops.filter', st);
   const apply = () => {
     const q = st.q.trim().toLowerCase();
     const shown = list.filter(s => (!st.kind || (st.kind === 'event' ? s.event : !s.event)) && (!st.server || s.server === st.server)
       && (!st.type || s.types.split(',').includes(st.type)) && (!q || s.name.toLowerCase().includes(q)))
-      .sort((a, b) => (a.server === b.server ? 0 : a.server === 'GL' ? -1 : 1) || (b.start || '').localeCompare(a.start || '') || b.offers - a.offers);
+      .sort((a, b) => (a.server === b.server ? 0 : a.server === 'GL' ? -1 : 1) || cmp(b.start || '', a.start || '') || b.offers - a.offers);
     count.replaceChildren(`${fmt.num(shown.length)} of ${fmt.num(list.length)} shops`);
+    nShown = shown.length;
     grid.replaceChildren(...shown.slice(0, 400).map(s => h('a.scard', { href: `#/shop/${s.id}` },
       s.banner ? bannerImg(s.banner, '') : h('span.scard-ic', itemIcon(s, 56)),
       h('span.scard-b',
@@ -168,11 +241,11 @@ export async function shopsView() {
     if (!shown.length) grid.append(h('div.empty', h('p', 'No shop matches these filters.')));
   };
   const types = [...new Set(list.flatMap(s => s.types.split(',')).filter(Boolean))];
-  const fp = filterPanel([
+  const fp = filterSheet([
     { key: 'kind', label: 'Kind', opts: () => [['event', 'Event shops'], ['other', 'Permanent & summon coins']] },
     { key: 'server', label: 'Server', opts: () => [['GL', 'Global'], ['JP', 'Japan']] },
     { key: 'type', label: 'Sells', opts: () => types.map(t => [t, TYPE_LABEL[t] || t]) },
-  ], st, () => { save(); apply(); });
+  ], st, () => { save(); apply(); }, () => nShown, { noun: 'shops' });
   const input = h('input.search-in.local', { type: 'search', placeholder: 'Filter shops by currency', 'aria-label': 'Filter shops', enterkeyhint: 'search' });
   input.value = st.q;
   let t;
@@ -182,7 +255,7 @@ export async function shopsView() {
     h('h1.page-title', 'Shops'),
     why('Every exchange shop in the game data, named by the currency it takes. Event shops show their event banner. Open one for its full stock and prices.'),
     O.isOffline() ? await O.bundlesSection() : null,
-    h('div.fbar', input), fp.el, count, grid);
+    h('div.fbar.fs-bar', input, fp.button), fp.bar, count, grid);
 }
 
 /* =========================================================
@@ -252,18 +325,3 @@ export async function shopView(key) {
 }
 
 /* ---------- the item page's "Events" section ---------- */
-export function itemEventsSection(g) {
-  if (!g.events?.length) return null;
-  return section('events', `Events (${fmt.num(g.eventTotal || g.events.length)})`, 'nv',
-    why('Events that gave or sold this, newest first. Shop lines show the price, reward lines what you had to do.'),
-    h('ul.evlist', fold(g.events.map(e => h('li.evitem',
-      h('a.evban', { href: `#/event/${e.ev}` }, bannerImg(artFor(e.ev, e.banner), '', false, e.title)),
-      h('div.evbody',
-        h('a.get-t', { href: `#/event/${e.ev}` }, e.title),
-        h('p.get-m', [serverLabel(e.server), e.start ? fmt.date(e.start, true) : null].filter(Boolean).join(' · ')),
-        h('div.pills', pill(KIND[e.kind]?.label || e.kind, KIND[e.kind]?.tone || 'steel'),
-          e.n > 1 ? pill(`×${fmt.num(e.n)}`, 'gold') : null,
-          e.price ? pill(`${fmt.num(e.price.n)} ${e.price.name}`, 'steel') : null,
-          e.pct != null ? pill(`${e.pct}%`, 'nv') : null),
-        e.ctx ? h('p.basis', e.ctx) : null))), 8, 'events')));
-}

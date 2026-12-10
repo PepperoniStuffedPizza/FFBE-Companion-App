@@ -568,6 +568,23 @@ async function summonArt(art, unitIdx) {
       const hit = same.find(b => icons.some(i => b.icons.includes(i))) || (same.length === 1 ? same[0] : null);
       if (hit) out[`eo-${id}`] = { art: hit.art, src: `official banner ${hit.key}` };
     }
+    // and the other way: an official banner with no art of its own takes the offline app's picture of the same
+    // banner, when the dates match (either server) and they share at least one featured unit
+    let fromOffline = 0;
+    const allOfficial = Object.entries(sIdx.rows).map(([key, r]) => ({ key, name: r[0], date: r[f.indexOf('date')], icons: r[f.indexOf('icons')] || '', art: out[key]?.art || r[f.indexOf('art')] || null }));
+    for (const b of allOfficial) {
+      if (b.art) continue;
+      const bIcons = b.icons.split('|').filter(Boolean);
+      // the same date, and a shared featured unit or the offline banner's name inside the official one
+      // ("Inherited Sorceress Power Rinoa Featured Summon" -> "Inherited Sorceress Power Rinoa & Ultimecia (FFVIII) featured summon");
+      // the plain "Featured Summon" banner is preferred over its step-up twin
+      const base = n => String(n).toLowerCase().replace(/s+(featured|seven-step|step-up|d+-step)[^]*$/, '').trim();
+      const cands = Object.entries(eo.rows).filter(([, r]) => r[ef.indexOf('art')] && r[ef.indexOf('release')] === b.date
+        && ((r[ef.indexOf('icons')] || '').split('|').some(i => i && bIcons.includes(i)) || (base(r[0]).length >= 8 && base(b.name).includes(base(r[0])))));
+      const hit = cands.find(([, r]) => /featured summon/i.test(r[0])) || cands[0];
+      if (hit) { out[b.key] = { art: hit[1][ef.indexOf('art')], src: `Exvius Offline's banner for the same summon (${hit[1][0]})` }; fromOffline++; }
+    }
+    log('official banners given the offline app\'s picture', fromOffline);
   }
   await writeJson(path.join(DATA, 'summon-art.json'), out);
   log('summon art: images matched', matched, '· official banners with art', Object.keys(out).filter(k => !k.startsWith('eo-')).length, '· offline banners filled', Object.keys(out).filter(k => k.startsWith('eo-')).length);

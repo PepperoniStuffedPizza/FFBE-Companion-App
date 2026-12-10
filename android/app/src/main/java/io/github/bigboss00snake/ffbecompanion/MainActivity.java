@@ -157,11 +157,23 @@ public class MainActivity extends Activity {
                 web.evaluateJavascript("window.dispatchEvent(new CustomEvent('app-update',{detail:" + st.toString() + "}))", null)));
 
         if (state != null) web.restoreState(state);
-        else {
-            web.loadUrl(START);
-            // a fresh launch (not a rotation or a return from the background): see if GitHub has a newer release
-            updates.checkOnLaunch();
-        }
+        else web.loadUrl(START);
+        // the new version is running: delete its downloaded update file (onResume then checks for updates)
+        updates.start();
+    }
+
+    // updates are checked whenever the app comes to the front and every 30 minutes while it is open, and a
+    // download is looked at again after the phone sleeps (UpdateChecker)
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updates.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        updates.onPause();
+        super.onPause();
     }
 
     /** Every dialog in the app, the update prompt included, uses the phone's own dialog style. */
@@ -219,6 +231,14 @@ public class MainActivity extends Activity {
         /** "Skip this version" in that prompt. */
         @JavascriptInterface
         public void skipUpdate() { if (ours()) updates.skip(); }
+
+        /** "Delete download": a downloaded (or half-downloaded) update file is removed. */
+        @JavascriptInterface
+        public void deleteUpdate() { if (ours()) runOnUiThread(() -> updates.deleteDownload()); }
+
+        /** "Download again" after an interrupted download. */
+        @JavascriptInterface
+        public void retryUpdate() { if (ours()) runOnUiThread(() -> updates.retry()); }
 
         @JavascriptInterface
         public String saveFile(String name, String text) {

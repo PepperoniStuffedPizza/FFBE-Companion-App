@@ -49,3 +49,16 @@
   --ease: cubic-bezier(.2, .8, .2, 1); --dur: .18s;
   --ol: 0 0 2px #000, -1px -1px 0 #04081a, 1px -1px 0 #04081a, -1px 1px 0 #04081a, 1px 1px 0 #04081a, 0 2px 3px rgba(0,0,0,.6);
 }
+
+/* Page background (chosen by the owner, 2026-12-08, over a crystal hall and the plain gradient): the game's own
+   menu background, a starry blue glow (image/ui/common/common_bg_rtgrank_x.png), darkened so it never competes with
+   the panels. The image is 640 px wide and soft, so it stretches to any screen without looking blurry. Fixed behind
+   the page (body::before), never background-attachment: fixed, which makes phones repaint while scrolling. */
+body::before {
+  background: linear-gradient(rgba(5, 8, 22, .50), rgba(5, 8, 22, .80) 70%, rgba(5, 8, 22, .9)),
+              url("assets/img/bg-stars.webp") center top / cover no-repeat, #050816;
+}
+/* body must not paint its own colour: it sits above body::before (z-index -1), so the backdrop, the old gradient
+   included, never showed. html keeps var(--bg) as the colour under everything. */
+body { background: transparent; }
+html { background: var(--bg); }

@@ -5,20 +5,21 @@
 //
 // Privacy: the save never leaves the browser. Only the files the adapter names are unpacked; the rest of the
 // archive (login and device files) is skipped unread. What is kept (localStorage "<game>:account") is a summary:
-// profile name and rank, unit and card ids, party slots, cleared mission ids and lifetime counters.
+// profile name and rank, unit and card ids, party slots, cleared mission ids and lifetime counters. The two save files
+// the reader uses (campaign.json, manifest.json) are also kept on this device (IndexedDB), so that after an app update
+// the save is read again with the new version's fixes, without a new import (refreshSave). Forget save deletes them.
 //
 // account = { v: 1, source, exportedAt, importedAt, profile: { name, rank, gil, lapis }, units: [{ uid, f, ex }],
 //   unknownUnits: [{ id, n }], vcs: { id: n }, espers: [{ id, rank, level }], parties: [{ name, active, members }],
 //   cleared: { m: [mission ids], c: { mission id: [challenge numbers] } }, counters: { KEY: n }, trophies }
-import { G, load, rows, h, img, fmt, store, toast, asset, appVersion, changelog, ask, choose } from './core.js';
-import { section, why, quick, jumpBar, pill } from './views.js';
-import { fillFromSave, clearSaveCopies, formLabel } from './box.js';
-import { unitIndex } from './units.js';
+import { G, load, rows, h, img, fmt, store, toast, asset, appVersion, changelog, ask, choose, search, cmp } from './core.js';
+import { section, why, quick, pill } from './views.js';
+import { fillFromSave, clearSaveCopies } from './box.js';
+import { unitIndex, standStage } from './units.js';
 import { eventIndex, eventArt, artFor } from './events.js';
 import { isOffline, setMode, scoped } from './offline.js';
 
 const cfg = () => G.cfg.save || {};
-const MAX_BYTES = 64 * 1024 * 1024;
 // the save belongs to the Exvius Offline side only (the official servers are closed, so there is nothing to import there)
 export const readAccount = () => { if (!isOffline()) return null; const a = store.get(scoped('account'), null); return a && a.v === 1 ? a : null; };
 
@@ -210,23 +211,82 @@ function cleanAccount(acc, map) {
 export async function importSave(fileList) {
   if (!cfg().adapter) throw new Error('This game has no save reader.');
   if (!isOffline()) throw new Error('Switch to Exvius Offline at the top first: saves belong to that side.');
+  const A = await adapter();
+  const files = await readFiles(fileList, A.wants);
+  const out = await applySave(files, null);
+  await keepFiles(files); // so the next update can read it again (refreshSave)
+  return out;
+}
+// read the save files into the account and My Box. prev (a refresh): the account as it was, so copies changed by hand
+// in My Box keep those changes, and the import date and the chosen Team Builder party stay.
+async function applySave(files, prev) {
   const [A, map] = await Promise.all([adapter(), load('data/save-map.json')]);
   if (!map) throw new Error('The save data map has not been built yet (tools/<game>-save.mjs build).');
-  const files = await readFiles(fileList, A.wants);
   // the reader verifies the export (manifest checksums) and checks every field it takes
   const acc = cleanAccount(await A.parse(files, map, { sha256 }), map);
-  const box = fillFromSave(acc.units, acc.vcs);
-  const account = { v: 1, ...acc, importedAt: new Date().toISOString() };
+  // each box copy takes the save copy's own level, pots, equipment and materia (owned), when the reader gave them
+  const box = fillFromSave(acc.owned?.length ? acc.owned : acc.units, acc.vcs, prev ? (prev.owned?.length ? prev.owned : prev.units) : null);
+  const now = new Date().toISOString();
+  const account = { v: 1, ...acc, importedAt: prev?.importedAt || now, ...(prev ? { refreshedAt: now } : {}), reader: await readerStamp() };
   store.set(scoped('account'), account);
   // the Team Builder opens on the party that was active in the game
   const act = account.parties.findIndex(p => p.active);
-  if (account.parties.length) store.set(scoped('team.fromSave'), act >= 0 ? act : 0);
+  if (account.parties.length && !prev) store.set(scoped('team.fromSave'), act >= 0 ? act : 0);
   dispatchEvent(new CustomEvent('account-change'));
   return { account, box };
 }
 
+/* ---------- the save stays current after an update ----------
+   The save's two files are kept in IndexedDB (localStorage is too small for them; they never leave the device).
+   Each account records the app version and data date that read it (reader). When the app runs on the Offline side
+   with a newer version, the kept files are read again, so fixes to the save reader or the unit tables (a missing
+   unit, a wrong form) reach the account and My Box without a new import. Saves imported before v1.0.10 have no kept
+   files: one more import, then it is automatic. */
+const readerStamp = async () => { const v = await appVersion(); return `${v?.version || ''}+${v?.build || ''}|${G.cfg.dataAsOf || ''}`; };
+function saveDb(mode, fn) {
+  return new Promise((ok, no) => {
+    const open = indexedDB.open(`${G.id}-save`, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('files');
+    open.onerror = () => no(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('files', mode), req = fn(tx.objectStore('files'));
+      tx.oncomplete = () => { db.close(); ok(req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); no(tx.error); };
+    };
+  });
+}
+const keepFiles = files => saveDb('readwrite', st => st.put([...files], 'offline')).catch(() => {});
+const keptFiles = () => saveDb('readonly', st => st.get('offline')).then(v => (Array.isArray(v) ? new Map(v) : null)).catch(() => null);
+const dropFiles = () => saveDb('readwrite', st => st.delete('offline')).catch(() => {});
+let refreshP = null;
+export function refreshSave() {
+  if (!isOffline() || !cfg().adapter) return Promise.resolve(false);
+  return (refreshP ??= (async () => {
+    const prev = readAccount();
+    if (!prev || prev.reader === await readerStamp()) return false;
+    const files = await keptFiles();
+    if (!files?.size) {
+      // imported by v1.0.9 or earlier: nothing kept to read again. Ask once for one more import.
+      if (!prev.reader && !store.get('reimportAsked', false)) {
+        store.set('reimportAsked', true);
+        const go = await ask({ title: 'Import your save again',
+          text: 'Your save was imported by v1.0.9 or earlier. Import it once more to fix units that were missing or at the wrong star (such as the Lost Nation units and Brave Shift forms). After that, future updates refresh it by themselves.',
+          yes: 'Import now', no: 'Later' });
+        if (go) location.hash = '#/account?tab=save';
+      }
+      return false;
+    }
+    try {
+      const { box } = await applySave(files, prev);
+      toast(`Your save was read again with this version's fixes (${fmt.num(box.copies)} copies in My Box)`);
+      return true;
+    } catch (e) { console.warn('save refresh failed', e); return false; }
+  })());
+}
+
 export function forgetSave(alsoBox) {
   if (alsoBox) clearSaveCopies();
+  dropFiles();
   try { localStorage.removeItem(`${G.id}:${scoped('account')}`); localStorage.removeItem(`${G.id}:${scoped('team.fromSave')}`); } catch { /* private mode */ }
   dispatchEvent(new CustomEvent('account-change'));
 }
@@ -309,23 +369,74 @@ export async function campaignView(_, params) {
 
 async function accountPage(acc, C, UI, tab, setTab, redraw, params) {
   const P = acc?.profile || {};
-  /* ---------- profile header: icon, name, rank, wallet ---------- */
-  const icons = ICONS().filter(([id]) => UI.byId.get(id)?.icon);
-  const iconKey = scoped('account.icon');
-  const chosen = icons.find(([id]) => id === store.get(iconKey, null)) || icons[0];
-  const picker = h('div.cp-iconpick', { role: 'radiogroup', 'aria-label': 'Profile icon', hidden: true },
-    icons.map(([id, label]) => h('button.cp-icon-opt', { type: 'button', role: 'radio', 'aria-checked': String(chosen?.[0] === id), title: label, onclick() { store.set(iconKey, id); dispatchEvent(new CustomEvent('account-icon')); redraw(); } },
-      img(UI.byId.get(id).icon, label, { w: 56, h: 38 }), h('span', label))));
-  const avatar = chosen ? h('button.cp-avatar', { type: 'button', 'aria-label': 'Change profile icon', 'aria-expanded': 'false', onclick() { picker.hidden = !picker.hidden; this.setAttribute('aria-expanded', String(!picker.hidden)); } },
-    img(UI.byId.get(chosen[0]).icon, '', { w: 56, h: 38 }), h('span.cp-avatar-e', { 'aria-hidden': 'true' }, '✎')) : null;
+  /* ---------- profile header: icon, name, rank, wallet ----------
+     Any unit can be the profile icon (the owner's request, 2026-12-08). The five most recently picked stay one tap away (filled up
+     with the built-in icons at first), and a search box finds every other unit (each once: no Brave Shift forms). */
+  const iconKey = scoped('account.icon'), recentKey = scoped('account.iconRecent');
+  const hasIcon = id => !!(id && UI.byId.get(id)?.icon);
+  const builtIn = ICONS().map(([id]) => id).filter(hasIcon);
+  const current = hasIcon(store.get(iconKey, null)) ? store.get(iconKey, null) : builtIn[0];
+  const recentIds = [...new Set([current, ...(Array.isArray(store.get(recentKey, [])) ? store.get(recentKey, []) : []), ...builtIn])].filter(hasIcon).slice(0, 5);
+  const pickIcon = id => {
+    store.set(iconKey, id);
+    store.set(recentKey, [id, ...recentIds.filter(x => x !== id)].slice(0, 5));
+    dispatchEvent(new CustomEvent('account-icon'));
+    redraw();
+  };
+  const iconOpt = id => {
+    const u = UI.byId.get(id);
+    return h('button.cp-icon-opt', { type: 'button', role: 'radio', 'aria-checked': String(id === current), title: `${u.name} (${u.rarity})`, onclick() { pickIcon(id); } },
+      // the rarity tells same-name units apart (three Rains, a Global and a Japan Vagrant Knight Rain)
+      img(u.icon, '', { w: 56, h: 38 }), h('span.cp-icon-n', u.name), h('span.cp-icon-r', u.maxRarity && u.maxRarity !== u.rarity ? `${u.rarity} → ${u.maxRarity}` : u.rarity, u.server === 'JP' ? ' · JP' : ''));
+  };
+  const found = h('div.cp-iconrow', { role: 'radiogroup', 'aria-label': 'Search results' });
+  const iconSearch = h('input.search-in.local.cp-iconfind', { type: 'search', placeholder: 'Search every unit', 'aria-label': 'Search every unit for a profile icon', autocomplete: 'off', enterkeyhint: 'search' });
+  let iconEntries = null, iconT;
+  iconSearch.addEventListener('input', () => {
+    clearTimeout(iconT);
+    iconT = setTimeout(() => {
+      const q = iconSearch.value.trim();
+      iconEntries ??= UI.listed.filter(u => u.icon).map(u => ({ id: u.id, name: u.name, words: [u.rarity, u.maxRarity, u.origin] }));
+      const res = q ? search(iconEntries, q).slice(0, 24).map(r => r.entry.id) : [];
+      found.replaceChildren(...(res.length ? res.map(iconOpt) : q ? [h('p.dim.small', 'No unit matches.')] : []));
+    }, 120);
+  });
+  const picker = h('div.cp-iconpick', { hidden: true },
+    h('p.cp-iconpick-l', 'Recently used'),
+    h('div.cp-iconrow', { role: 'radiogroup', 'aria-label': 'Recently used profile icons' }, recentIds.map(iconOpt)),
+    h('p.cp-iconpick-l', 'Any unit'),
+    iconSearch, found);
+  const avatar = current ? h('button.cp-avatar', { type: 'button', 'aria-label': 'Change profile icon', 'aria-expanded': 'false', onclick() {
+    picker.hidden = !picker.hidden; this.setAttribute('aria-expanded', String(!picker.hidden));
+    if (!picker.hidden && matchMedia('(min-width: 700px)').matches) iconSearch.focus();
+  } }, img(UI.byId.get(current).icon, '', { w: 56, h: 38 }), h('span.cp-avatar-e', { 'aria-hidden': 'true' }, '✎')) : null;
+  /* the account's name: the save's profile name, or one the player sets here (kept on this device, per side) */
+  const nameKey = scoped('account.name');
+  const shownName = (store.get(nameKey, '') || '').trim() || P.name || '';
+  const nameRow = h('div.cp-name');
+  const drawName = editing => {
+    if (!editing) {
+      nameRow.replaceChildren(h('h1.page-title', shownName ? `${shownName}'s account` : 'Account'),
+        h('button.linkbtn.cp-rename', { type: 'button', 'aria-label': 'Rename this account', onclick() { drawName(true); } }, 'Rename'));
+      return;
+    }
+    const inp = h('input.search-in.local.cp-name-in', { type: 'text', maxlength: 24, value: shownName, 'aria-label': 'Account name', autocomplete: 'off' });
+    const done = keep => { if (keep) store.set(nameKey, inp.value.replace(/[<>]/g, '').trim().slice(0, 24)); redraw(); };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    nameRow.replaceChildren(inp, h('button.btn.sm.gold', { type: 'button', onclick() { done(true); } }, 'Save'), h('button.btn.sm', { type: 'button', onclick() { done(false); } }, 'Cancel'),
+      P.name ? h('p.dim.small.cp-name-hint', `Leave it empty to use the save's name (${P.name}).`) : null);
+    inp.focus(); inp.select();
+  };
+  drawName(false);
   const head = h('div.cp-head',
     avatar,
     h('div.cp-who',
       h('p.eyebrow', acc ? (acc.source || 'Save') + (acc.exportedAt ? ' · exported ' + fmt.date(String(acc.exportedAt).slice(0, 10)) : '') : 'Exvius Offline'),
-      h('h1.page-title', P.name ? P.name + "'s account" : 'Account'),
+      nameRow,
       acc ? h('p.cp-rank', P.rank ? h('span.cp-rank-n', h('span.dim', 'Rank '), h('b', fmt.num(P.rank))) : null,
-        P.gil ? h('span', img('assets/img/gil.webp', '', { w: 18, h: 18, cls: 'cp-ic' }), fmt.num(P.gil), h('span.dim', ' gil')) : null,
-        P.lapis ? h('span', h('b.num', fmt.num(P.lapis)), h('span.dim', ' lapis')) : null) : h('p.dim', 'Import your save to fill this page.')));
+        // each currency with its own icon (game.json currency: soft = Gil, premium = Lapis, the game's icon_lapis)
+        P.gil ? h('span', img(G.cfg.currency?.soft?.icon || 'assets/img/gil.webp', '', { w: 18, h: 18, cls: 'cp-ic' }), fmt.num(P.gil), h('span.dim', ' gil')) : null,
+        P.lapis ? h('span', img(G.cfg.currency?.premium?.icon || 'assets/img/lapis-icon.webp', '', { w: 18, h: 18, cls: 'cp-ic' }), fmt.num(P.lapis), h('span.dim', ' lapis')) : null) : h('p.dim', 'Import your save to fill this page.')));
   const tabs = h('div.cp-tabs', { role: 'tablist', 'aria-label': 'Account sections' },
     TABS.map(([id, label]) => h('button.cp-tab', { type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick() { if (tab !== id) setTab(id); } }, label)));
 
@@ -341,12 +452,11 @@ async function accountPage(acc, C, UI, tab, setTab, redraw, params) {
 }
 
 /* ---------- Party: each party on the game's own stands and background ---------- */
-const STAND = { '1★': 'rare1', '2★': 'rare2', '3★': 'rare3', '4★': 'rare4', '5★': 'rare5', '6★': 'rare6', '7★': 'rare7', NV: 'rarenv', 'NV+': 'rarenvplus' };
 async function partyPanel(acc, UI) {
   const map = await load('data/save-map.json');
   const bgKey = 'account.partybg';
   let bgOn = store.get(bgKey, true);
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || !store.get('anim.on', true);
+  const reduce = store.get('anim.on', true) === false; // animated unless the reader chose Still on a unit page
   // the member's exact form: by its form id in the save, else by its form label, else the unit's top form
   const formOf = async m => {
     let uid = m?.uid, label = m?.f, fid = m?.fid;
@@ -363,20 +473,9 @@ async function partyPanel(acc, UI) {
     const x = await formOf(m);
     if (!x) return h('div.ps-slot.empty', { title: 'A unit this companion has no record of' }, h('span.ps-q', '?'));
     const { u, f, label } = x;
-    const big = label === 'NV' || label === 'NV+';
-    const stand = img('assets/ui/stands/' + (STAND[label] || 'common') + '_large.webp', '', { cls: 'ps-stand', w: big ? 190 : 160, h: big ? 215 : 168 });
-    const src = reduce ? (f?.still || u.sprite) : (f?.idle || f?.anim || f?.still || u.sprite);
-    const foot = reduce ? f?.stillFoot : f?.idle ? f?.idleFoot : f?.anim ? f?.animFoot : f?.stillFoot;
-    const sprite = src ? img(src, u.name + ' at ' + label, { cls: 'ps-unit' }) : null;
-    // seat the sprite on the stand's floor: drawn at 1.5x, pulled down by the empty rows under its feet
-    sprite?.addEventListener('load', () => {
-      const scale = Math.min(1.5, 190 / (sprite.naturalWidth || 1));
-      sprite.style.width = Math.round(sprite.naturalWidth * scale) + 'px';
-      sprite.style.setProperty('--foot', Math.round((Number.isFinite(foot) ? foot : 0) * scale) + 'px');
-    });
     const tag = label + (x.ex ? ' EX' + x.ex : '');
-    return h('a.ps-slot', { href: '#/unit/' + u.id + '?form=' + encodeURIComponent(label), 'data-big': big ? '1' : null, title: u.name + ' · ' + tag },
-      h('span.ps-stage', stand, sprite), h('span.ps-name', u.name), h('span.ps-form', tag));
+    return h('a.ps-slot', { href: '#/unit/' + u.id + '?form=' + encodeURIComponent(label), title: u.name + ' · ' + tag },
+      standStage(u, f, label, { still: reduce }), h('span.ps-name', u.name), h('span.ps-form', tag));
   };
   const stages = [];
   for (const [i, p] of (acc.parties || []).entries()) {
@@ -423,9 +522,9 @@ async function myUnitsPanel(acc, UI, params) {
     store.set(scoped('account.units'), st);
     const q = st.q.trim().toLowerCase();
     const list = owned.map(o => ({ o, u: UI.byId.get(o.uid) })).filter(x => x.u && (!q || x.u.name.toLowerCase().includes(q)));
-    list.sort(st.sort === 'level' ? (a, b) => b.o.lv - a.o.lv || a.u.name.localeCompare(b.u.name)
-      : st.sort === 'name' ? (a, b) => a.u.name.localeCompare(b.u.name) || (RANK[b.o.f] || 0) - (RANK[a.o.f] || 0)
-        : (a, b) => (RANK[b.o.f] || 0) - (RANK[a.o.f] || 0) || (b.o.ex || 0) - (a.o.ex || 0) || b.o.lv - a.o.lv || a.u.name.localeCompare(b.u.name));
+    list.sort(st.sort === 'level' ? (a, b) => b.o.lv - a.o.lv || cmp(a.u.name, b.u.name)
+      : st.sort === 'name' ? (a, b) => cmp(a.u.name, b.u.name) || (RANK[b.o.f] || 0) - (RANK[a.o.f] || 0)
+        : (a, b) => (RANK[b.o.f] || 0) - (RANK[a.o.f] || 0) || (b.o.ex || 0) - (a.o.ex || 0) || b.o.lv - a.o.lv || cmp(a.u.name, b.u.name));
     count.textContent = fmt.num(list.length) + ' of ' + fmt.num(owned.length) + ' copies';
     const batch = n => {
       const more = list.length > n ? h('button.more-btn', { type: 'button', onclick() { more.replaceWith(...batch(n + 120)); } }, 'Show ' + fmt.num(Math.min(120, list.length - n)) + ' more') : null;
@@ -476,16 +575,10 @@ async function copyPage(acc, o, UI) {
     h('ul.mu-gear', (mat?.length ? mat : []).map((id, i) => h('li', h('span.mu-slot', 'Materia ' + (i + 1)), itemLink('m' + id, 'Materia ' + id))), !mat?.length ? h('li.dim', 'No materia set') : null)];
   const ups = (o.up || []).map(([, nid]) => map?.up?.[nid]).filter(Boolean);
   const tr = o.tr || [];
-  const stage = h('span.ps-stage.mu-stage', img('assets/ui/stands/' + ({ '1★': 'rare1', '2★': 'rare2', '3★': 'rare3', '4★': 'rare4', '5★': 'rare5', '6★': 'rare6', '7★': 'rare7', NV: 'rarenv', 'NV+': 'rarenvplus' }[o.f] || 'common') + '_large.webp', '', { cls: 'ps-stand' }));
-  const src = f?.idle || f?.anim || f?.still || u.sprite, foot = f?.idle ? f?.idleFoot : f?.anim ? f?.animFoot : f?.stillFoot;
-  if (src) {
-    const sp = img(src, u.name + ' at ' + o.f, { cls: 'ps-unit' });
-    sp.addEventListener('load', () => { const sc = Math.min(1.5, 190 / (sp.naturalWidth || 1)); sp.style.width = Math.round(sp.naturalWidth * sc) + 'px'; sp.style.setProperty('--foot', Math.round((Number.isFinite(foot) ? foot : 0) * sc) + 'px'); });
-    stage.append(sp);
-  }
+  const stage = standStage(u, f, o.f, { cls: 'mu-stage' });
   return [
     h('p', h('a.linkbtn.mu-back', { href: '#/account?tab=units' }, '‹ All my units')),
-    h('div.mu-hero', { 'data-big': o.f === 'NV' || o.f === 'NV+' ? '1' : null }, stage,
+    h('div.mu-hero', stage,
       h('div.mu-who', h('h2.mu-name', u.name), h('p.mu-tags', pill(o.f + (o.ex ? ' EX' + o.ex : ''), 'gold'), pill('Lv ' + o.lv, 'steel'), o.lb ? pill('LB Lv ' + o.lb, 'nv') : null, o.fav ? pill('★ Favourite', 'gold') : null),
         tr.some(Boolean) ? h('p.ab-t', 'Trust ' + (tr[0] / 10).toFixed(tr[0] % 10 ? 1 : 0) + '%' + (tr[1] ? ' · Super trust ' + (tr[1] / 10).toFixed(tr[1] % 10 ? 1 : 0) + '%' : '')) : null,
         h('p', h('a.btn.sm', { href: '#/unit/' + u.id + '?form=' + encodeURIComponent(o.f) }, 'Database page: how to get, kit and more')))),
@@ -529,7 +622,7 @@ async function progressPanels(acc, C, tab) {
     areaHits.set(area, a);
   }
   const areas = [...areaHits.values()].map(a => ({ ...a, name: C.areas[a.id]?.[0] || 'Area ' + a.id, key: C.areas[a.id]?.[1] || null, total: C.areas[a.id]?.[2] || a.n }))
-    .sort((a, b) => b.n / b.total - a.n / a.total || b.n - a.n || a.name.localeCompare(b.name));
+    .sort((a, b) => b.n / b.total - a.n / a.total || b.n - a.n || cmp(a.name, b.name));
 
   if (tab === 'story') {
     const units = new Set(acc.units.map(c => c.uid));
@@ -582,6 +675,10 @@ function savePanel(acc, redraw) {
   else {
     const unk = acc.unknownUnits || [];
     saveSec = section('c-save', 'Save file', 'steel',
+      // imported by v1.0.9 or earlier (no reader recorded, no kept files): one more import applies the fixes since
+      !acc.reader ? h('aside.status.reimp', { role: 'note' },
+        h('p.status-h', h('span.status-dot', { 'aria-hidden': 'true' }), 'Import your save again'),
+        h('p', 'This save was imported by v1.0.9 or earlier. Import it once more (Import a newer save, below) to fix units that were missing or at the wrong star, such as the Lost Nation units and Brave Shift forms. After that, future updates refresh it by themselves.')) : null,
       acc.verified ? h('p.ab-t', pill('Verified export', 'green'), ' campaign.json matched the size and SHA-256 checksum recorded in the export\'s manifest, so it is exactly the file Exvius Offline wrote.') : null,
       h('p.ab-t', 'Imported ' + fmt.date(acc.importedAt.slice(0, 10)) + (acc.build ? ' from game build ' + acc.build : '') + '. ',
         fmt.num(acc.units.length) + ' unit copies and ' + fmt.num(Object.values(acc.vcs || {}).reduce((a, b) => a + b, 0)) + ' vision cards went into ', h('a', { href: '#/box' }, 'My Box'),
@@ -616,7 +713,7 @@ function updatesPanel() {
       older.length ? h('details.cp-upd-old', h('summary', 'Earlier versions'),
         older.map(x => [h('p.cp-upd-h', 'v' + x.version, x.date ? h('span.dim', ' · ' + fmt.date(x.date)) : null), notesList(x.changes)])) : null);
   });
-  if (!B?.checkUpdate) return h('div.cp-upd', ver, h('p.ab-t', 'On the website, new versions arrive by themselves: reopen the page to get the latest. The Android app checks for updates here and when it opens.'), mine);
+  if (!B?.checkUpdate) return h('div.cp-upd', ver, h('p.ab-t', 'On the website, new versions arrive by themselves: reopen the page to get the latest. The Android app checks for updates here, whenever you open or return to it, and every 30 minutes while it is open.'), mine);
   const status = h('p.cp-upd-st', { role: 'status' });
   const coming = h('div.cp-upd-new');
   const buttons = h('div.cp-upd-b');
@@ -631,20 +728,27 @@ function updatesPanel() {
       available: latest + ' is available. Install it now, or leave it for later. Your box, teams and saves are kept.',
       later: latest + ' is waiting. Install it whenever you like.',
       permission: 'Allow FFBE Companion to install apps (Android just opened that setting), then come back and tap Install update.',
-      downloading: 'Downloading ' + latest + '…' + (d?.progress >= 0 ? ' ' + d.progress + '%' : ''),
-      verifying: 'Checking the download\'s fingerprint…',
+      downloading: 'Downloading ' + latest + '…' + (d?.progress >= 0 ? ' ' + d.progress + '%' : '') + ' You can leave the app; the download carries on.',
+      paused: 'The download of ' + latest + ' is paused (waiting for a connection)' + (d?.progress >= 0 ? ' at ' + d.progress + '%' : '') + '. It carries on by itself.',
+      verifying: 'Checking that the download is complete and matches the release\'s fingerprint…',
+      ready: latest + ' is downloaded and checked. Install it now, or delete the download.',
+      interrupted: (d?.message || 'The download was interrupted.') + ' Download it again, or delete what was downloaded.',
       installing: 'Opening Android\'s installer…',
       error: d?.message || 'Could not reach GitHub. Check your connection and try again.',
     };
     status.textContent = words[st] || words.idle;
     // the newer version's bullet points, read from its GitHub release notes by the app
     const notes = Array.isArray(d?.notes) ? d.notes.filter(x => typeof x === 'string' && x.trim()).slice(0, 20) : [];
-    const waiting = latest && ['available', 'later', 'permission', 'downloading', 'verifying', 'installing'].includes(st);
+    const waiting = latest && ['available', 'later', 'permission', 'downloading', 'paused', 'verifying', 'ready', 'interrupted', 'installing'].includes(st);
     put(coming, waiting && notes.length ? [h('p.cp-upd-h', 'What\'s new in ' + latest), notesList(notes)] : null);
     const check = btn('Check for updates', () => { render({ state: 'checking' }); B.checkUpdate(); }, 'btn.sm');
+    const del = label => (B.deleteUpdate ? btn(label, () => B.deleteUpdate(), 'btn.sm') : null);
     // Install and Later are the same button, side by side: Later only folds the offer away until you tap Install
     if (st === 'available' || st === 'later' || st === 'permission') put(buttons, btn('Install update', () => B.installUpdate(), 'btn.sm.gold'), st === 'available' ? btn('Later', () => render({ ...d, state: 'later' }), 'btn.sm.gold') : null);
-    else if (st === 'checking' || st === 'downloading' || st === 'verifying' || st === 'installing') put(buttons);
+    else if (st === 'ready') put(buttons, btn('Install update', () => B.installUpdate(), 'btn.sm.gold'), del('Delete download'));
+    else if (st === 'interrupted') put(buttons, btn('Download again', () => B.retryUpdate(), 'btn.sm.gold'), del('Delete download'));
+    else if (st === 'downloading' || st === 'paused') put(buttons, del('Cancel download'));
+    else if (st === 'checking' || st === 'verifying' || st === 'installing') put(buttons);
     else put(buttons, check);
   };
   const box = h('div.cp-upd', ver, status, coming, buttons, mine);
@@ -688,6 +792,22 @@ export function updatePrompt() {
     if (!d?.latest) return;
     const latest = 'v' + String(d.latest).replace(/^v/i, '');
     const notes = Array.isArray(d.notes) ? d.notes.filter(x => typeof x === 'string' && x.trim()).slice(0, 20) : [];
+    // a download that finished (or was interrupted) while the app was away or asleep: install it or delete it
+    if (d.state === 'ready') {
+      const pick = await choose({ title: 'Update downloaded',
+        text: `FFBE Companion ${latest} has finished downloading and passed its fingerprint check. Your box, teams and saves are kept.` + (notes.length ? ' What\'s new:' : ''),
+        items: notes, buttons: [['del', 'Delete download'], ['no', 'Later'], ['yes', 'Install', true]] });
+      if (pick === 'yes') { fromPrompt = true; B.installUpdate(); }
+      if (pick === 'del') { B.deleteUpdate?.(); toast('Download deleted'); }
+      return;
+    }
+    if (d.state === 'interrupted') {
+      const pick = await choose({ title: 'Download interrupted', text: (d.message || 'The download was interrupted.') + ` Download FFBE Companion ${latest} again, or delete what was downloaded?`,
+        buttons: [['del', 'Delete download'], ['no', 'Later'], ['yes', 'Download again', true]] });
+      if (pick === 'yes') { fromPrompt = true; B.retryUpdate?.(); }
+      if (pick === 'del') { B.deleteUpdate?.(); toast('Download deleted'); }
+      return;
+    }
     const pick = await choose({ title: 'Update available',
       text: `FFBE Companion ${latest} is out (you have v${d.installed || '?'}). Your box, teams and saves are kept.` + (notes.length ? ' What\'s new:' : ''),
       items: notes, buttons: [['skip', 'Skip this version'], ['no', 'Later'], ['yes', 'Install', true]] });
@@ -700,7 +820,8 @@ export function updatePrompt() {
     else if (fromPrompt && st === 'permission') {
       fromPrompt = false;
       if (await ask({ title: 'One more step', text: 'Android needs your permission to install updates for FFBE Companion. Allow it on the screen that just opened, then come back here and tap Install update.', yes: 'Install update', no: 'Not now' })) { fromPrompt = true; B.installUpdate(); }
-    } else if (fromPrompt && st === 'error') { fromPrompt = false; toast(e.detail.message || 'The update failed.'); }
+    } else if (fromPrompt && st === 'interrupted') { fromPrompt = false; toast(e.detail.message || 'The download was interrupted.'); }
+    else if (fromPrompt && st === 'error') { fromPrompt = false; toast(e.detail.message || 'The update failed.'); }
     else if (fromPrompt && st === 'installing') fromPrompt = false;
   });
   show();

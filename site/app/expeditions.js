@@ -1,7 +1,7 @@
 // expeditions.js: every expedition in the Global game data, by rank: cost, time, party size, reward and bonuses.
 // Data: data/expeditions.json (built by tools/ffbe-extras.mjs).
-import { load, h, img, fmt, store } from './core.js';
-import { why, pill, filterPanel } from './views.js';
+import { load, h, fmt, store } from './core.js';
+import { why, pill, filterSheet } from './views.js';
 import { itemIcon } from './items.js';
 
 const RANKS = ['S', 'A', 'B', 'C', 'D'];
@@ -14,10 +14,12 @@ export async function expeditionsView() {
   const list = h('div.exlist'), count = h('p.status-line', { role: 'status' });
   const save = () => store.set('ex.filter', st);
   const TYPES = { UNIT: 'Unit', ITEM: 'Item', KEYITEM: 'Key item', RECIPE: 'Recipe' };
+  let nShown = 0; // for the filter sheet's "Show N expeditions"
   const apply = () => {
     const q = st.q.trim().toLowerCase();
     const shown = d.list.filter(x => (!st.rank || x.rank === st.rank) && (!st.reward || x.reward.type === st.reward) && (!q || x.name.toLowerCase().includes(q) || (x.reward.name || '').toLowerCase().includes(q)));
     count.textContent = `${fmt.num(shown.length)} of ${fmt.num(d.list.length)} expeditions`;
+    nShown = shown.length;
     list.replaceChildren(...RANKS.filter(r => shown.some(x => x.rank === r)).map(r => h('section.exrank',
       h('h2.ghead', `Rank ${r}`, h('span.count', shown.filter(x => x.rank === r).length)),
       h('ul.rowlist', shown.filter(x => x.rank === r).map(x => h('li.exrow',
@@ -35,10 +37,10 @@ export async function expeditionsView() {
           x.reward.n > 1 ? h('b.num', ` ×${fmt.num(x.reward.n)}`) : null)))))));
     if (!shown.length) list.append(h('div.empty', h('p', 'No expedition matches these filters.')));
   };
-  const fp = filterPanel([
+  const fp = filterSheet([
     { key: 'rank', label: 'Rank', opts: () => RANKS.map(r => [r, `Rank ${r}`]) },
     { key: 'reward', label: 'Reward', opts: () => Object.entries(TYPES) },
-  ], st, () => { save(); apply(); });
+  ], st, () => { save(); apply(); }, () => nShown, { noun: 'expeditions' });
   const input = h('input.search-in.local', { type: 'search', placeholder: 'Filter by name or reward', 'aria-label': 'Filter expeditions' });
   input.value = st.q;
   let t;
@@ -47,6 +49,6 @@ export async function expeditionsView() {
   return h('div.page',
     h('h1.page-title', 'Expeditions'),
     why('Every expedition in the Global game data, by rank: what it costs, how long it takes, how many units it needs, its listed reward, and which units, items or stats raise its success bonus.'),
-    h('div.fbar', input), fp.el, count, list,
+    h('div.fbar.fs-bar', input, fp.button), fp.bar, count, list,
     h('p.fine', 'From the aEnigmatic/ffbe datamine (expeditions.json).'));
 }

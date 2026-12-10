@@ -1,10 +1,11 @@
 // views.js: page builders. They read labels, rarities, methods and rates from
 // game.json, so the same views serve any gacha game dropped into games/<id>/.
-import { G, load, rows, h, img, rich, fmt, odds, bannerRates, store, toast, edgeFade, search, asset, appVersion, versionLabel } from './core.js';
-import { itemIndex, itemIcon } from './items.js';
+import { G, load, rows, h, img, rich, fmt, odds, bannerRates, store, toast, edgeFade, search, appVersion } from './core.js';
+import { itemIcon } from './items.js';
 import * as O from './offline.js';
-import { boxButton, readBox } from './box.js';
-import { animatedSprite } from './units.js';
+import { boxButton } from './box.js';
+import { animatedSprite, unitIndex } from './units.js';
+import { packEntries, unpackEntries } from './search-index.js';
 
 /* =========================================================
    Shared pieces
@@ -28,41 +29,6 @@ const stamp = (text, date) => h('p.stamp', h('span.stamp-dot', { 'aria-hidden': 
 function rarityMark(id) {
   const r = rarity(id);
   return r.icon ? img(r.icon, r.label, { cls: 'rar-ic', h: 18 }) : h('span.rar', { 'data-tone': r.tone }, r.label);
-}
-
-/* ---------- filter panel: labelled groups of wrapping chips, never a sideways slider ----------
-   groups: [{ key, label, opts: () => [[value, text, icon?]], required? }]
-   Long groups show their first `cap` options plus a "+N more" chip (the picked option always shows).
-   Wide screens open the panel; phones fold it into one "Filters" row that names what is active. */
-function filterPanel(groups, st, onChange, o = {}) {
-  const cap = o.cap ?? 10;
-  const open = new Set();
-  const body = h('div.fp-body');
-  const sum = h('span.fp-sum');
-  const wide = matchMedia('(min-width: 760px)').matches;
-  const el = h('details.fpanel', { open: wide || o.open || null }, h('summary.fp-head', h('span.fp-lab', 'Filters'), sum), body);
-  const redraw = () => {
-    const act = groups.filter(g => !g.required && st[g.key] != null && st[g.key] !== '');
-    sum.textContent = act.length ? act.map(g => (g.opts().find(x => x[0] === st[g.key]) || [, st[g.key]])[1]).join(' · ') : 'none';
-    body.replaceChildren(...groups.map(g => {
-      const opts = g.opts();
-      if (!opts.length) return null;
-      const sel = st[g.key];
-      const all = open.has(g.key) || opts.length <= cap + 2;
-      const vis = all ? opts : opts.filter((x, i) => i < cap || x[0] === sel);
-      return h('div.fgroup', { role: 'group', 'aria-label': g.label },
-        h('span.fg-l', g.label),
-        h('div.fg-chips',
-          vis.map(([v, t, ic]) => h('button.chip', { type: 'button', 'aria-pressed': String(sel === v), onclick() {
-            st[g.key] = sel === v && !g.required ? null : v; redraw(); onChange(g.key);
-          } }, ic ? img(ic, '', { w: 20, h: 20 }) : null, t)),
-          opts.length > cap + 2 ? h('button.chip.morechip', { type: 'button', 'aria-expanded': String(open.has(g.key)), onclick() {
-            open.has(g.key) ? open.delete(g.key) : open.add(g.key); redraw();
-          } }, open.has(g.key) ? 'Show fewer' : `+${opts.length - vis.length} more`) : null));
-    }));
-  };
-  redraw();
-  return { el, redraw };
 }
 
 function fold(list, n, label) {
@@ -234,24 +200,22 @@ function svgStar() {
    Home
    ========================================================= */
 export async function homeView() {
-  const [ui, ii, bi, ev, sh, vi, ei] = await Promise.all([load('data/units.json'), load('data/items.json'), load('data/summons-index.json'), load('data/events-index.json'), load('data/shops.json'), load('data/visioncards.json'), load('data/espers.json')]);
-  const nVc = Object.keys(vi?.rows || {}).length, nEs = Object.keys(ei?.rows || {}).length;
-  const navIcon = r => cfg().nav.find(n => n.route === r)?.icon || null;
-  const off = O.isOffline(), m = off ? await O.meta() : null;
-  const boxN = Object.keys(readBox().units || {}).length; // this side's box
-  const units = rows(ui), items = rows(ii);
-  const featured = (cfg().featured?.items || []).map(k => items.find(x => x.id === k)).filter(Boolean);
-  const nBanners = Object.values(bi?.rows || {}).filter(b => b[5]).length, nEvents = Object.keys(ev?.rows || {}).length, nShops = Object.keys(sh?.rows || {}).length;
-  const st = cfg().status;
   const favs = store.get('favs', []);
   const recent = store.get('recent', []);
+  // the few items shown here are read from their own small files, not the 11,684-item index
+  const want = [...(cfg().featured?.items || []), ...(favs.length ? favs : recent).filter(k => k.startsWith('item:')).map(k => k.slice(5))];
+  const [{ listed: units }, found] = await Promise.all([unitIndex(), Promise.all([...new Set(want)].map(k => load(`data/items/${k}.json`).then(d => d && { ...d, id: k })))]); // each unit once (Brave Shift forms are on their unit's page)
+  const byKey = new Map(found.filter(Boolean).map(d => [d.id, d]));
+  const off = O.isOffline();
+  const featured = (cfg().featured?.items || []).map(k => byKey.get(k)).filter(Boolean);
+  const st = cfg().status;
 
   const hero = h('section.home-hero',
     cfg().logo ? h('h1.home-logo', img(cfg().logo.hero, cfg().name, { w: cfg().logo.heroSize[0], h: cfg().logo.heroSize[1], eager: true, priority: 'high' }), h('span.sr', `${cfg().name} Companion`)) : null,
     h('p.eyebrow', `${cfg().short} companion · data as of ${fmt.date(cfg().dataAsOf)}`), // the version and build are on the About page
     cfg().logo ? null : h('h1.home-title', cfg().name),
     searchBox('home'),
-    h('p.try', 'Try ', ...['eithne', 'azure perl', 'magic attacker', 'clash of wills'].map((q, i) =>
+    h('p.try', 'Try ', ...['eithne', 'azure pearl', 'magic attacker', 'clash of wills'].map((q, i) =>
       [i ? ' ' : '', h('a.try-chip', { href: `#/search?q=${encodeURIComponent(q)}` }, q)])));
 
   // the Offline side shows the fan project's own status instead of the closed-servers notice
@@ -259,20 +223,6 @@ export async function homeView() {
     h('p.status-h', h('span.status-dot', { 'aria-hidden': 'true' }), st.headline),
     h('p', st.detail),
     h('p.status-servers', st.servers.map(s => h('span.pill', { 'data-tone': 'red' }, `${s.name} · closed ${fmt.date(s.ended)}`)))) : null;
-
-  const tools = h('div.tools',
-    toolCard('#/units', 'Units', `${fmt.num(units.length)} units, Global + Japan`, 'Where to pull each unit, the banner, its rate, and the odds over N pulls.', navIcon('units') || units[0]?.icon),
-    off ? toolCard('#/account', 'Account', 'Your Exvius Offline save', 'Your parties on the game\'s own stands, story progress, events played and records. Import your save there; it also fills this side\'s My Box and Team Builder.', null)
-      : toolCard('#/banners', 'Summon banners', `${fmt.num(nBanners)} featured summons`, 'Every unit release on Global and Japan, with its banner art, the rates of its era and the odds over N pulls.', navIcon('banners') || cfg().currency.premium.icon),
-    off ? toolCard('#/banners', 'Offline summons', `${fmt.num(m?.counts?.banners || 0)} banners, always open`, 'The offline app\'s Summon menu: every banner with its exact pool and rates, and the odds over N draws.', navIcon('banners') || cfg().currency.premium.icon) : null,
-    toolCard('#/items', 'Items', `${fmt.num(items.length)} items, equipment & materia`, 'Where to get each one: exchange shops and prices, quest rewards, crafting, published drop rates.', navIcon('items') || featured[0]?.icon),
-    nVc ? toolCard('#/visioncards', 'Vision Cards', `${fmt.num(nVc)} cards`, 'Card art, stats and abilities by level, and every unit, shop and quest that gave each card.', navIcon('visioncards')) : null,
-    nEs ? toolCard('#/espers', 'Espers', `${fmt.num(nEs)} espers`, 'Stats per rank, evocations, the full skill board and where to fight each one.', navIcon('espers')) : null,
-    toolCard('#/expeditions', 'Expeditions', 'Ranks D to S', 'Every expedition: cost, time, party size, reward and the units or items that raise its bonus.', navIcon('expeditions')),
-    toolCard('#/box', off ? 'My Box · Offline' : 'My Box', boxN ? `${fmt.num(boxN)} units in your box` : 'Track what you own', off ? 'Your Exvius Offline units, filled from your save or by hand. Kept apart from the Official box.' : 'List the units you have, each copy at its own rarity: 3★ to 7★, NV, NV+ and EX levels.', navIcon('box')),
-    toolCard('#/events', 'Events', off ? `${fmt.num(m?.counts?.events || 0)} events, always open` : `${fmt.num(nEvents)} events, Global + Japan`, off ? 'Every event in the offline app\'s Vortex, grouped like its filter, linked to rewards and shops.' : 'Event banners with every reward, shop item, drop and published rate, linked to the items.', navIcon('events')),
-    toolCard('#/shops', 'Shops', `${fmt.num(nShops)} exchange shops`, 'Every exchange shop by currency: full stock, prices, and the event it belonged to.', navIcon('shops')),
-    toolCard('#/about', 'About', 'Sources and method', 'Sources, how the data was gathered, and how to reuse this for another game.', null));
 
   const start = h('div.start',
     h('h2.sh', h('span.gem', { 'aria-hidden': 'true' }), h('span.sh-t', 'Start here')),
@@ -283,16 +233,11 @@ export async function homeView() {
     h('div.start-row', (favs.length ? favs : recent).map(k => {
       const [kind, id] = k.split(':');
       const u = kind === 'unit' ? units.find(x => x.id === id) : null;
-      const it = kind === 'item' ? items.find(x => x.id === id) : null;
+      const it = kind === 'item' ? byKey.get(id) : null;
       return u ? unitTile(u) : it ? itemTile(it) : null;
     }))) : null;
 
-  return h('div.page.home', hero, status, mine, start, tools);
-}
-function toolCard(href, title, count, text, icon) {
-  return h('a.tool', { href },
-    h('span.tool-ic', icon ? img(icon, '', { w: 40, h: 40 }) : h('span.tool-glyph', { 'aria-hidden': 'true' }, 'i')),
-    h('span.tool-t', title), h('span.tool-n', count), h('span.tool-p', text));
+  return h('div.page.home', hero, status, mine, start); // the pages are in the side bar (bottom bar on phones), not repeated here
 }
 
 /* ---------- search box (home + header) ---------- */
@@ -322,18 +267,12 @@ export function searchBox(where, value = '') {
 }
 
 let entriesP;
+// data/search.json (tools/ffbe-search.mjs); built here from the six indexes only when that file is missing
 export function searchEntries() {
-  return (entriesP ??= Promise.all([load('data/units.json'), load('data/items.json'), load('data/summons-index.json'), load('data/events-index.json'), load('data/visioncards.json'), load('data/espers.json')])
-    .then(([ui, ii, bi, ev, vi, ei]) => [
-      ...rows(vi).map(v => ({ type: 'Vision Card', id: v.id, name: v.name, icon: v.icon, route: `#/vc/${v.id}`, words: ['vision card vc', v.acquisition, v.top, v.server === 'JP' ? 'jp japan' : 'global'] })),
-      ...rows(ei).map(e => ({ type: 'Esper', id: e.id, name: e.name, icon: e.thumb, route: `#/esper/${e.id}`, words: ['esper', e.role, e.location] })),
-      ...rows(ui).map(u => ({ type: 'Unit', id: u.id, name: u.name, icon: u.icon, route: `#/unit/${u.id}`,
-        words: [u.role, u.rarity, u.maxRarity, u.origin, ...(u.elements || []), ...(u.tags || [])] })),
-      ...rows(ii).map(i => ({ type: i.kind === 'equip' ? 'Equipment' : i.kind === 'materia' ? 'Materia' : 'Item', id: i.id, name: i.name, icon: i.icon, route: `#/item/${i.id}`, words: [i.category, i.type, i.server === 'JP' ? 'jp japan' : 'global'] })),
-      ...rows(bi).filter(b => b.units).map(b => ({ type: 'Banner', id: b.id, name: b.name, icon: cfg().currency.premium.icon, route: `#/banner/${b.id}`,
-        words: [b.server === 'JP' ? 'jp japan' : 'global', b.date.slice(0, 4), 'summon banner'] })),
-      ...rows(ev).map(e => ({ type: 'Event', id: e.id, name: e.title, route: `#/event/${e.id}`, words: [e.type, e.server === 'JP' ? 'jp japan' : 'global', (e.start || '').slice(0, 4)] })),
-    ]));
+  return (entriesP ??= load('data/search.json')
+    .then(p => p || Promise.all(['units', 'items', 'summons-index', 'events-index', 'visioncards', 'espers'].map(f => load(`data/${f}.json`)))
+      .then(([ui, ii, bi, ev, vi, ei]) => packEntries({ ui, ii, bi, ev, vi, ei })))
+    .then(p => unpackEntries(p, cfg().currency.premium.icon)));
 }
 
 export async function searchView(q) {
@@ -352,52 +291,6 @@ export async function searchView(q) {
         r.entry.icon ? img(r.entry.icon, '', { w: 40, h: 40 }) : h('span.row-ph'), h('span.row-t', r.entry.name), h('span.kind', type)))))))
       : h('div.empty', h('p', 'Nothing matched.'), h('p.dim', 'Search covers unit, item, banner and event names, roles, elements and tags. Small typos are fine.'),
         h('p', h('a.btn.sm', { href: '#/units' }, 'Browse units'), ' ', h('a.btn.sm', { href: '#/items' }, 'Browse items'))));
-}
-
-/* =========================================================
-   Lists
-   ========================================================= */
-export async function unitsView() {
-  const units = rows(await load('data/units.json'));
-  const state = store.get('units.filter', { el: null, role: null });
-  const grid = h('div.grid');
-  const count = h('p.status-line', { role: 'status' });
-  const roles = [...new Set(units.map(u => u.role))];
-  const chips = (list, key, label) => edgeFade(h('div.chips.scroller', { role: 'group', 'aria-label': label },
-    list.map(([v, text, icon]) => h('button.chip', { type: 'button', 'aria-pressed': String(state[key] === v), onclick(e) {
-      state[key] = state[key] === v ? null : v; store.set('units.filter', state);
-      e.currentTarget.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c === e.currentTarget && state[key] === v)));
-      draw();
-    } }, icon ? img(icon, '', { w: 20, h: 20 }) : null, text))));
-  const draw = () => {
-    const shown = units.filter(u => (!state.el || u.elements.includes(state.el)) && (!state.role || u.role === state.role));
-    count.textContent = `${shown.length} of ${units.length} unit${units.length === 1 ? '' : 's'}`;
-    grid.replaceChildren(...(shown.length ? shown.map(unitTile) : [h('div.empty', h('p', 'No unit matches those filters.'),
-      h('button.btn.sm', { type: 'button', onclick() { state.el = state.role = null; store.set('units.filter', state); location.reload(); } }, 'Clear filters'))]));
-  };
-  draw();
-  return h('div.page',
-    h('h1.page-title', 'Units'),
-    why('Tap a unit for where to pull it, its banner and rate, and what it takes to awaken.'),
-    h('div.filters', chips(cfg().elements.map(e => [e.id, e.label, e.icon]), 'el', 'Element'), chips(roles.map(r => [r, r]), 'role', 'Role')),
-    count, grid);
-}
-
-export async function bannersView() {
-  const bi = await load('data/banners.json');
-  const ui = rows(await load('data/units.json'));
-  return h('div.page',
-    h('h1.page-title', 'Banners'),
-    why('Featured summons with their units and the rate each one had.'),
-    h('ul.rowlist.banners', Object.entries(bi || {}).map(([id, b]) => h('li', h('a.bcard', { href: `#/banner/${id}` },
-      h('span.bcard-art', img(b.art, '', { w: 640, h: 240 })),
-      h('span.bcard-body',
-        h('span.bcard-t', b.name, b.nameInferred ? inferred(b.nameNote) : null),
-        h('span.bcard-m', `${b.server} · opened ${fmt.date(b.opened)}`),
-        h('span.bcard-u', b.featured.map(f => {
-          const u = f.unit && ui.find(x => x.id === f.unit);
-          return h('span.bu', img(u ? u.icon : f.icon, '', { w: 56, h: 38 }), u ? u.name : f.name);
-        }))))))));
 }
 
 /* =========================================================
@@ -675,4 +568,126 @@ function remember(key) {
   store.set('recent', [key, ...r].slice(0, 12));
 }
 
-export { section, why, pill, mtag, inferred, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, remember, unitTile, oddsCalc, statsBlock, filterPanel };
+/* ---------- filter sheet: a Filters button, a row of the active filters, and a sheet of folding groups ----------
+   Cleaner than a wall of chips: the page shows only the search box, a Filters button with a count, and what is
+   active (each removable). The sheet (bottom sheet on phones, side drawer on wide screens) lists the groups under a
+   few headings; each group folds and says what it is set to, long groups get their own search box, and the footer
+   button shows how many results the filters leave. Changes apply at once; only its buttons, Escape or Back close it.
+   sections: [{ title, groups: [{ key, label, opts: () => [[value, text, icon?]], hint? }] }], or just a list of groups
+   (one section with no heading, for lists with few filters). A group with `inline: true` is a must-pick choice (it
+   can't be "Any"), shown as a menu in the page's bar (fs.menus) instead of in the sheet.
+   st: the filter state (st[key] = value or null); onChange(key): re-filter; total(): how many results now;
+   o.noun: what is counted ("units"). Returns { button, bar, menus, sync, open }. */
+function filterSheet(sectionsIn, st, onChange, total, o = {}) {
+  const sections = (sectionsIn[0]?.key ? [{ title: '', groups: sectionsIn }] : sectionsIn)
+    .map(s => ({ ...s, groups: s.groups.filter(Boolean) }));
+  const inline = sections.flatMap(s => s.groups).filter(g => g.inline);
+  for (const s of sections) s.groups = s.groups.filter(g => !g.inline);
+  const groups = sections.flatMap(s => s.groups);
+  const noun = o.noun || 'results';
+  const textOf = g => { const v = st[g.key]; return v == null || v === '' ? null : ((g.opts().find(x => x[0] === v) || [, v])[1]); };
+  const activeCount = () => groups.filter(g => textOf(g) != null).length;
+  const badge = h('span.fs-badge');
+  const button = h('button.btn.sm.fs-btn', { type: 'button', 'aria-haspopup': 'dialog', onclick: () => open() },
+    h('span.fs-ic', { 'aria-hidden': 'true' }), 'Filters', badge);
+  const bar = h('div.fs-active', { 'aria-label': 'Active filters' });
+  let dlg = null, foot = null, bodyEl = null;
+  const openGroups = new Set(), findText = new Map(); // kept while the sheet redraws after each tap
+  const changed = key => { onChange(key); sync(); };
+  const clearAll = () => { for (const g of groups) st[g.key] = null; changed(null); };
+  // must-pick choices as menus for the page's bar
+  const menus = inline.map(g => {
+    // an "All" choice has the value null: it is the empty option here
+    const sel = h('select.sel.fs-menu', { 'aria-label': g.label, onchange(e) { st[g.key] = e.target.value || null; changed(g.key); } },
+      g.opts().map(([v, t]) => h('option', { value: v ?? '' }, t)));
+    sel.value = st[g.key] ?? '';
+    return sel;
+  });
+  function sync() {
+    const n = activeCount();
+    badge.textContent = n ? String(n) : '';
+    badge.hidden = !n;
+    button.setAttribute('aria-label', n ? `Filters, ${n} on` : 'Filters');
+    // (replaceChildren prints null as text, so the optional Clear all is added only when it exists)
+    bar.replaceChildren(...groups.filter(g => textOf(g) != null).map(g => h('button.chip.fs-on', { type: 'button', 'aria-label': `Remove ${g.label}: ${textOf(g)}`, onclick() { st[g.key] = null; changed(g.key); } },
+      h('span.fs-on-l', g.label), textOf(g), h('span.fs-x', { 'aria-hidden': 'true' }, '×'))),
+      ...(n > 1 ? [h('button.linkbtn', { type: 'button', onclick: clearAll }, 'Clear all')] : []));
+    bar.hidden = !n;
+    if (dlg?.open) drawSheet();
+  }
+  const groupEl = g => {
+    const opts = g.opts();
+    if (!opts.length) return null;
+    const cur = st[g.key], txt = textOf(g);
+    const isOpen = openGroups.has(g.key);
+    const find = opts.length > 16 ? h('input.search-in.local.fs-find', { type: 'search', placeholder: `Find ${g.label.toLowerCase()}`, 'aria-label': `Find ${g.label}`, autocomplete: 'off', value: findText.get(g.key) || '' }) : null;
+    const chips = h('div.fg-chips');
+    const drawChips = () => {
+      if (find) findText.set(g.key, find.value);
+      const q = (find?.value || '').trim().toLowerCase();
+      chips.replaceChildren(...opts.filter(([v, t]) => !q || String(t).toLowerCase().includes(q) || v === cur).map(([v, t, ic]) => h('button.chip', { type: 'button', 'aria-pressed': String(cur === v), onclick() {
+        st[g.key] = cur === v ? null : v; changed(g.key);
+      } }, ic ? img(ic, '', { w: 20, h: 20 }) : null, t)));
+      if (!chips.children.length) chips.append(h('p.dim.small', 'Nothing matches.'));
+    };
+    find?.addEventListener('input', drawChips);
+    drawChips();
+    const d = h('details.fs-g', { open: isOpen || null, 'data-set': txt != null ? '1' : null },
+      h('summary', h('span.fs-g-l', g.label), h('span.fs-g-v', txt ?? 'Any')),
+      h('div.fs-g-b', g.hint ? h('p.dim.small', g.hint) : null, find, chips));
+    d.addEventListener('toggle', () => { d.open ? openGroups.add(g.key) : openGroups.delete(g.key); });
+    return d;
+  };
+  function drawSheet() {
+    const keepScroll = bodyEl.scrollTop;
+    bodyEl.replaceChildren(...sections.map(s => {
+      const els = s.groups.map(groupEl).filter(Boolean);
+      return els.length ? h('section.fs-sec', s.title ? h('h3.fs-sec-t', s.title) : null, els) : null;
+    }).filter(Boolean));
+    bodyEl.scrollTop = keepScroll;
+    const n = total();
+    foot.replaceChildren(
+      h('button.btn.sm', { type: 'button', disabled: !activeCount() || null, onclick: clearAll }, 'Clear all'),
+      h('button.btn.sm.gold', { type: 'button', onclick() { dlg.close(); } }, n ? `Show ${fmt.num(n)} ${noun}` : `No ${noun} match`));
+  }
+  function open() {
+    // groups that are set start open, so what is on is visible at once
+    for (const g of groups) if (textOf(g) != null) openGroups.add(g.key);
+    bodyEl = h('div.fs-body');
+    foot = h('div.fs-foot');
+    dlg = h('dialog.fsheet', { 'aria-labelledby': 'fs-title' },
+      h('div.fs-head', h('h2.fs-title#fs-title', 'Filters'), h('button.fs-close', { type: 'button', 'aria-label': 'Close filters', onclick() { dlg.close(); } }, '×')),
+      bodyEl, foot);
+    dlg.addEventListener('close', () => { dlg.remove(); dlg = null; button.focus(); });
+    document.body.append(dlg);
+    drawSheet();
+    dlg.showModal();
+  }
+  sync();
+  return { button, bar, menus, sync, open };
+}
+
+/* ---------- "How to get" cards: one look on every page (units, items, vision cards, espers; both sides) ----------
+   A label plate saying what kind of source it is (Summon, Shop, Event, Reward…) with server or limit pills, the picture
+   (a banner; else a plate with the currency, unit or item icon and a name), the name linking to its page, one line of
+   details, the numbers as pills, and an optional note. Cards sit in .gets lists, grouped under small headings. */
+function getCard({ tag, tone = 'steel', badges = [], href, art, title, meta, pills = [], note, extra }) {
+  return h('li.get',
+    h('div.get-head', h('span.mtag', { 'data-tone': tone }, h('span', tag)), ...badges.filter(Boolean)),
+    art ? (href ? h('a.get-art', { href, 'aria-hidden': 'true', tabindex: '-1' }, art) : h('div.get-art', art)) : null,
+    h('div.get-body',
+      href ? h('a.get-t', { href }, title) : h('span.get-t', title),
+      meta ? h('p.get-m', meta) : null,
+      pills.filter(Boolean).length ? h('div.pills', pills.filter(Boolean)) : null,
+      note ? h('p.basis', note) : null,
+      extra || null));
+}
+// the picture when there is no banner: an icon and a name on the card's plate
+const plateArt = (icon, label) => h('span.ban.ban-ph.curplate', icon || null, h('span.bp-s', label));
+// a group of cards under a small heading (the first group of a section may have none)
+function getGroup(title, cards, n = 6, noun = 'more') {
+  const list = (cards || []).filter(Boolean);
+  return list.length ? h('div.htg-grp', title ? h('h3.sub.htg-h', title) : null, h('ul.gets', fold(list, n, noun))) : null;
+}
+
+export { section, why, pill, mtag, inferred, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, remember, unitTile, oddsCalc, statsBlock, filterSheet, getCard, plateArt, getGroup };

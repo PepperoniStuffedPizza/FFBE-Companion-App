@@ -1,14 +1,13 @@
 // visioncards.js: every Vision Card (Global + Japan) with its art, stats, abilities and where it came from.
 // Data: data/visioncards.json + data/visioncards/<id>.json (built by tools/ffbe-extras.mjs).
-import { load, rows, h, img, rich, fmt, store } from './core.js';
-import { section, why, pill, quick, fold, jumpBar, sourcesBlock, archiveNote, notFound, remember, filterPanel } from './views.js';
-import { itemIcon } from './items.js';
+import { load, rows, h, img, rich, fmt, store, STATS } from './core.js';
+import { section, why, pill, quick, fold, jumpBar, sourcesBlock, archiveNote, notFound, remember, filterSheet, getCard, plateArt, getGroup } from './views.js';
+import { shopCards } from './events.js';
 import { boxButton } from './box.js';
 
 let idxP;
 export const vcIndex = () => (idxP ??= load('data/visioncards.json').then(ix => rows(ix)));
 const KINDS = { summon: 'Summon pools', shop: 'Exchange shops', quest: 'Quest rewards', awaken: 'Unit awakening' };
-const STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
 const srvPill = s => pill(s === 'JP' ? 'Japan' : 'Global', s === 'JP' ? 'red' : 'blue');
 
 export function vcArt(r, w = 96, eager) {
@@ -24,6 +23,7 @@ export async function vcsView() {
   const st = Object.assign({ server: null, kind: null, stat: null, unit: null, q: '' }, store.get('vc.filter', {}));
   const grid = h('div.vcgrid'), count = h('p.status-line', { role: 'status' });
   const save = () => store.set('vc.filter', st);
+  let nShown = 0; // for the filter sheet's "Show N vision cards"
   const apply = () => {
     const q = st.q.trim().toLowerCase();
     const shown = list.filter(v => (!st.server || v.server === st.server) && (!st.kind || v.kinds.split(',').includes(st.kind))
@@ -31,17 +31,18 @@ export async function vcsView() {
       && (!q || v.name.toLowerCase().includes(q)))
       .sort((a, b) => (a.server === b.server ? 0 : a.server === 'GL' ? -1 : 1) || Number(b.id) - Number(a.id));
     count.textContent = `${fmt.num(shown.length)} of ${fmt.num(list.length)} vision cards`;
+    nShown = shown.length;
     grid.replaceChildren(...(shown.length ? shown.map(v => h('a.vctile', { href: `#/vc/${v.id}` },
       vcArt(v, 120),
       h('span.vct-n', v.name),
       h('span.vct-m', v.top || 'No stat bonus', v.server === 'JP' ? h('b.jp', ' JP') : null))) : [h('div.empty', h('p', 'No vision card matches these filters.'))]));
   };
-  const fp = filterPanel([
+  const fp = filterSheet([
     { key: 'server', label: 'Server', opts: () => [['GL', 'Global'], ['JP', 'Japan only']] },
     { key: 'kind', label: 'Where from', opts: () => Object.entries(KINDS) },
     { key: 'stat', label: 'Main stat', opts: () => STATS.map(s => [s, s]) },
     { key: 'unit', label: 'Unit card', opts: () => [['yes', 'Tied to a unit'], ['no', 'General']] },
-  ], st, () => { save(); apply(); });
+  ], st, () => { save(); apply(); }, () => nShown, { noun: 'vision cards' });
   const input = h('input.search-in.local', { type: 'search', placeholder: 'Filter vision cards by name', 'aria-label': 'Filter vision cards', enterkeyhint: 'search' });
   input.value = st.q;
   let t;
@@ -50,7 +51,7 @@ export async function vcsView() {
   return h('div.page',
     h('h1.page-title', 'Vision Cards'),
     why('Every vision card in the Global and Japanese game data, newest first. Open one for its stats and abilities at each level, and every recorded way to get it.'),
-    h('div.fbar', input), fp.el, count, grid,
+    h('div.fbar.fs-bar', input, fp.button), fp.bar, count, grid,
     h('p.fine', 'Art, ability text and how-to-obtain notes from the FFBE Wiki; stats, levels and sources from the aEnigmatic datamines.'));
 }
 
@@ -95,18 +96,21 @@ export async function vcView(id) {
         return h('li', m ? [h('span.req', m[1]), ' ', rich(m[2])] : rich(e));
       })))))) : h('p.dim', 'This card has no abilities.'));
 
-  const getRows = [
-    ...awaken.map(g => h('li.xrow', g.uid ? h('a.ilink', { href: `#/unit/${g.uid}` }, g.icon ? img(g.icon, '', { w: 42, h: 28, cls: 'uic' }) : null, h('span', g.unit)) : h('span.ilink.dead', h('span', g.unit)),
-      h('span.xprice', `awakening to EX${g.step}`, g.n > 1 ? ` · ×${g.n}` : '', g.server === 'JP' ? h('b.jp', ' JP') : null))),
-    ...shops.map(g => h('li.xrow', g.shop ? h('a.ilink', { href: `#/shop/${g.shop}` }, itemIcon({ icon: g.icon, category: 'Coin & token' }, 28), h('span', g.shopName)) : h('span.ilink.dead', h('span', g.shopName)),
-      h('span.xprice', g.amount > 1 ? `×${g.amount} for ` : '', h('b.num', fmt.num(g.price)), g.server === 'JP' ? h('b.jp', ' JP') : null))),
-  ];
+  // How to get, as on unit and item pages: unit awakenings (the unit's picture, linked to it), shops (their banner or
+  // currency, linked to the shop), then quest rewards and the wiki's notes
+  const awakenCards = awaken.map(g => getCard({ tag: 'Unit awakening', tone: 'nv', href: g.uid ? `#/unit/${g.uid}` : null, title: g.unit,
+    art: plateArt(g.icon ? img(g.icon, '', { w: 84, h: 57, cls: 'uic' }) : null, g.unit),
+    badges: [pill(g.server === 'JP' ? 'Japan' : 'Global', g.server === 'JP' ? 'red' : 'blue')],
+    meta: `Awakening it to EX${g.step} gives the card${g.n > 1 ? ` ×${g.n}` : ''}` }));
+  const shopCardsOut = await shopCards(shops.filter(g => g.shop).map(g => ({ shop: g.shop, shopName: g.shopName, price: g.price, amount: g.amount, server: g.server })));
+  const anyWay = awakenCards.length || shopCardsOut.length || quests.length || d.how.length;
   const how = section('get', 'How to get', 'nv',
-    why('From the game data first (unit awakenings, exchange shops, quests), then the wiki\'s notes, which cover summon pools and bundles.'),
-    getRows.length ? h('ul.xlist', getRows) : null,
-    quests.length ? [h('h3.sub', `Quest rewards (${quests.length})`), h('ul.qlist', fold(quests.map(q => h('li.qrow', h('span.q-t', q.quest || 'Quest', q.server === 'JP' ? h('b.jp', ' JP') : null), h('span.q-w', q.where), h('span.q-n', `×${q.n}`))), 8, 'quests'))] : null,
-    d.how.length ? [h('h3.sub', 'Wiki notes'), h('ul.wl', d.how.map(l => h('li', l)))] : null,
-    !getRows.length && !quests.length && !d.how.length ? h('p.dim', 'No source is recorded for this card.') : null);
+    why('From the game data first (unit awakenings, exchange shops, quests), then the wiki\'s notes, which cover summon pools and bundles. Tap a card for its page.'),
+    getGroup('Unit awakenings', awakenCards, 6, 'units'),
+    getGroup('Shops', shopCardsOut, 6, 'shops'),
+    quests.length ? h('div.htg-grp', h('h3.sub.htg-h', `Quest rewards (${quests.length})`), h('ul.qlist', fold(quests.map(q => h('li.qrow', h('span.q-t', q.quest || 'Quest', q.server === 'JP' ? h('b.jp', ' JP') : null), h('span.q-w', q.where), h('span.q-n', `×${q.n}`))), 8, 'quests'))) : null,
+    d.how.length ? h('div.htg-grp', h('h3.sub.htg-h', 'Wiki notes'), h('ul.wl', d.how.map(l => h('li', l)))) : null,
+    !anyWay ? h('p.dim', 'No source is recorded for this card.') : null);
 
   const units = d.units.length ? section('units', 'Made for', 'cyan',
     why('The unit this card belongs to: awakening it gives the card.'),
