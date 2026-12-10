@@ -712,10 +712,12 @@ function needsFor(bosses, bonus, hasClears = false) {
 }
 
 // a unit name on the wiki -> its ids (all forms with that name; "NV" picks the NV ones)
-function unitIds(name, byName, nv = false) {
+// a name's unit records, the event's own server first (a Global event links Global Xon, not the Japan record)
+function unitIds(name, byName, nv = false, jp = false) {
   let ids = byName.get(name.trim().toLowerCase()) || [];
   if (nv) { const v = ids.filter(x => x.nv); if (v.length) ids = v; } else { const non = ids.filter(x => !x.nvOnly); if (non.length) ids = non; }
-  return ids.map(x => x.id);
+  const mine = x => (x.server === (jp ? 'JP' : 'GL') ? 0 : 1);
+  return [...ids].sort((a, b) => mine(a) - mine(b)).map(x => x.id);
 }
 // The "Videos" tables: | user | description | units ("[[A]] x2, [[B]], Friend: [[C]]") | [url YouTube]
 // the nearest heading above a position, for labelling a clear-video table ("Videos (ELT)" -> "ELT")
@@ -723,7 +725,7 @@ function headingBefore(text, pos) {
   const hs = [...text.slice(0, pos).matchAll(/^(=+)\s*([^=\n]+?)\s*\1\s*$/gm)];
   return hs.length ? cleanWiki(hs[hs.length - 1][2]) : '';
 }
-function clearsIn(text, title, byName) {
+function clearsIn(text, title, byName, jp = false) {
   const out = [];
   const v = text.search(/^==\s*Videos?\s*==\s*$/m);
   if (v < 0) return out;
@@ -739,7 +741,7 @@ function clearsIn(text, title, byName) {
       const uc = cells[ui] || '';
       if (!/\[\[/.test(uc)) continue;
       const [party, friend] = uc.split(/friend\s*:/i);
-      const names = s => [...String(s || '').matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]\s*(?:\(?\s*(NV)\b)?/gi)].map(m => ({ name: m[1].trim(), ids: unitIds(m[1], byName, !!m[2]) }));
+      const names = s => [...String(s || '').matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]\s*(?:\(?\s*(NV)\b)?/gi)].map(m => ({ name: m[1].trim(), ids: unitIds(m[1], byName, !!m[2], jp) }));
       const url = (cells[li >= 0 ? li : cells.length - 1] || '').match(/\[(https?:\/\/[^\s\]]+)/)?.[1] || null;
       const c = { units: names(party) };
       if (!c.units.length) continue;
@@ -757,14 +759,14 @@ function clearsIn(text, title, byName) {
   return out;
 }
 // The "Strategy" section: its bullet lines (cleaned), and the units it links to
-function strategyIn(text, byName) {
+function strategyIn(text, byName, jp = false) {
   const m = text.match(/^(=+)\s*Strateg(?:y|ies)\s*\1\s*$/m);
   if (!m) return { lines: [], units: [] };
   const rest = text.slice(m.index + m[0].length);
   const stop = rest.search(new RegExp(`^={2,${m[1].length}}[^=]`, 'm'));
   const sec = stop >= 0 ? rest.slice(0, stop) : rest;
   const lines = sec.split('\n').filter(l => /^\*/.test(l)).map(l => ({ d: l.match(/^\*+/)[0].length, t: cleanWiki(l.replace(/^\*+\s*/, '')).replace(/'''?/g, '') })).filter(x => x.t).slice(0, 16).map(x => (x.d > 1 ? '· ' : '') + x.t.slice(0, 300));
-  const units = [...new Set([...sec.matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/g)].flatMap(x => unitIds(x[1], byName)))];
+  const units = [...new Set([...sec.matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/g)].flatMap(x => unitIds(x[1], byName, false, jp)))];
   return { lines, units };
 }
 
@@ -910,20 +912,26 @@ async function buildEvents() {
   for (const [id, r] of Object.entries(uidx.rows)) {
     const k = String(r[at('name')]).toLowerCase();
     if (!byName.has(k)) byName.set(k, []);
-    byName.get(k).push({ id, nv: r[at('rarity')] === 'NV' || String(r[at('maxRarity')]).startsWith('NV'), nvOnly: r[at('rarity')] === 'NV' });
+    byName.get(k).push({ id, nv: r[at('rarity')] === 'NV' || String(r[at('maxRarity')]).startsWith('NV'), nvOnly: r[at('rarity')] === 'NV', server: r[at('server')] });
   }
   // name -> record, for event rewards and clear teams (Global first; a unit's Brave Shift form never stands for it)
   const items = await readJson(path.join(DATA, 'items.json')), iAt = k => items.fields.indexOf(k), itemByName = new Map();
   for (const [key, r] of Object.entries(items.rows).sort((a, b) => (a[1][iAt('server')] === 'GL' ? 0 : 1) - (b[1][iAt('server')] === 'GL' ? 0 : 1))) {
     const k = String(r[iAt('name')]).toLowerCase(); if (!itemByName.has(k)) itemByName.set(k, key);
   }
-  const unitByName = new Map();
-  for (const [id, r] of Object.entries(uidx.rows)) { const k = String(r[at('name')]).toLowerCase(); if (!uidx.shiftOf?.[id] && !unitByName.has(k)) unitByName.set(k, id); }
+  // name -> unit id, one map per server: a Global event's rewards and clear teams link the Global record of a unit the
+  // game data holds twice (Xon: Japan 100014604, Global 302001504), a Japan event the Japan one
+  const unitByName = { GL: new Map(), JP: new Map() };
+  for (const sv of ['GL', 'JP']) {
+    const ordered = Object.entries(uidx.rows).sort((a, b) => (a[1][at('server')] === sv ? 0 : 1) - (b[1][at('server')] === sv ? 0 : 1));
+    for (const [id, r] of ordered) { const k = String(r[at('name')]).toLowerCase(); if (!uidx.shiftOf?.[id] && !unitByName[sv].has(k)) unitByName[sv].set(k, id); }
+  }
+  let evServer = 'GL';
   const look = {
     item: (name, n) => { const key = itemByName.get(String(name || '').toLowerCase()); return key ? [items.rows[key][iAt('name')], n, 'i', key, items.rows[key][iAt('icon')] || ''] : [cleanWiki(name), n, '']; },
-    unitId: name => unitByName.get(name.toLowerCase()) || null,
+    unitId: name => unitByName[evServer].get(name.toLowerCase()) || null,
     unitIcon: id => uidx.rows[id][at('icon')] || '',
-    unit: (name, r) => { const id = unitByName.get(name.toLowerCase()); return [name, 1, id ? 'u' : '', id || null, id ? uidx.rows[id][at('icon')] || '' : '', r || null]; },
+    unit: (name, r) => { const id = unitByName[evServer].get(name.toLowerCase()); return [name, 1, id ? 'u' : '', id || null, id ? uidx.rows[id][at('icon')] || '' : '', r || null]; },
   };
   await fs.mkdir(path.join(DATA, 'battles'), { recursive: true });
   const battleKeys = new Set();
@@ -934,6 +942,7 @@ async function buildEvents() {
     const title = ev?.wikiTitle || r[0];
     const text = page(title);
     if (!text) continue;
+    evServer = r[1] === 'JP' ? 'JP' : 'GL';
     const bat = battlesOf(text, look);
     if (bat) { await writeJson(path.join(DATA, 'battles', `${key}.json`), bat); battleKeys.add(key); }
     const bonus = bonusUnits(text, byName);
@@ -991,7 +1000,7 @@ async function buildEvents() {
       return boss;
     }) }));
     // the wiki's clear videos and strategy notes: shown under the event, and their units are a need of their own
-    const clears = clearsIn(text, title, byName), strategy = strategyIn(text, byName);
+    const jp = r[1] === 'JP', clears = clearsIn(text, title, byName, jp), strategy = strategyIn(text, byName, jp);
     for (const g of groups) g.needs = needsFor(g.bosses, bonus, clears.length + strategy.units.length > 0);
     if (bonus.length) n.bonus++;
     if (clears.length) n.clears++;

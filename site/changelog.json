@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.17",
+    "date": "2026-12-10",
+    "changes": [
+      "Clears by other players (Team Builder) and Clear teams (event pages) now link the Global version of a unit for Global events, and the Japan version for Japan events. Before, units the game data has twice, such as Xon, could open the Japan unit's page from a Global event."
+    ]
+  },
+  {
     "version": "1.0.16",
     "date": "2026-12-10",
     "changes": [
