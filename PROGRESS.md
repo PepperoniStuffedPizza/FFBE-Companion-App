@@ -581,3 +581,11 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 ## Phase 53: clear units link the event's own server v1.0.17 (2026-12-10)
 - [x] Reported: Clears by other players on The Ambitious Engineer and the Darkening Cloud sent Xon to the Japan unit (100014604) instead of Global (302001504).
 - [x] `ffbe-team.mjs`: `unitIds()` orders a name's records with the event's server first (byName now carries each record's server; clearsIn / strategyIn get `jp`), and the battles build's name lookup (`look.unit` / `unitId`, upstream's event-page clear teams and rewards) has one map per server, picked per event. 270 event-page files changed; 0 links from a Global event to a Japan record when a Global one exists (14,255 clear units, 17,217 event-page unit links checked).
+
+## Phase 54: missions, damage against resistances, another team, slot alternatives v1.0.18 (2026-12-11)
+- [x] `ffbe-team.mjs`: `missionsOf()` / `missionIndex()` read each battle's missions into the event file (`missions`); `buildUnits` adds a `noMagic` field per form (profile without spells: `_S`, lowered families, `_P`/`_M`, `~el`).
+- [x] `team.js`: Missions section with switches; `withMissions()` reweighs needs (turns, noko, items, lb/nolb) and adds `has` / `spell` / `el` needs; `slotCap()` limits slots for "Party of N or less"; `narrow()` keeps one origin for "only … units"; `nmView()` scores without spells for "No magic".
+- [x] `ctxOf(needs, ev, bosses, missions)`: HP-weighted boss resistances; `dmgOf` uses the best element multiplier (0.3–2).
+- [x] Another team button (`runAuto(true)`, skip sets reset on context change, Undo restores them); Closest alternatives in the slot pop-up (`altsFor`).
+- [x] Fixed: `units.json` / `units/*.json` restored from upstream 39fe4329 and role tags rebuilt: running `ffbe-kit.mjs` without the datamine cache had emptied `kit.magic` in v1.0.16–1.0.17.
+- [x] Checked: 31-event run 93.8% of needs covered, 0 page errors; Party of 4 fills 4 slots; only FFXIII picks FFXIII units; Another team gives new units each press.

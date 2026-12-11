@@ -1077,6 +1077,11 @@ dialog.boxdlg::backdrop { background: rgba(2, 4, 14, .7); }
 .tbring-r[data-s="have"] .tbring-w { color: var(--t-green); } .tbring-r[data-s="gap"] .tbring-w { color: var(--t-red); } .tbring-r[data-s="part"] .tbring-w { color: var(--gold); }
 .tbring-why { color: var(--dim); font-size: 13.5px; }
 .tbring-by { font-size: 13px; }
+.tmis { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tmis-r { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); border-left: 3px solid var(--line); background: rgba(3, 6, 20, .3); }
+.tmis-r p { margin: 0 0 4px 0; }
+.tmis-r[data-s="have"] { border-left-color: var(--t-green); } .tmis-r[data-s="gap"] { border-left-color: var(--t-red); } .tmis-r[data-s="note"] { border-left-color: var(--cyan); }
+.tmis-r[data-s="have"] .tmis-s { color: var(--t-green); } .tmis-r[data-s="gap"] .tmis-s { color: var(--t-red); } .tmis-s { color: var(--dim); }
 
 /* recommended types and units */
 .tplan { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -1156,6 +1161,10 @@ dialog.tpicker { width: min(640px, calc(100vw - 16px)); }
 .copy-res { padding-top: 8px; }
 .tp-gain { font: 800 13px var(--f-ui); color: var(--t-green); }
 .tsheet-brings { margin: 10px 0; }
+.talts { margin: 6px 0 10px; }
+.talts-l { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.talts-d { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 2px; }
+.talts-g { color: var(--t-green); } .talts-x { color: var(--t-red); }
 .tbr { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .tbr li { display: grid; gap: 2px; }
 .tbr-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

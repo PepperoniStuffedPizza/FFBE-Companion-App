@@ -233,12 +233,13 @@ function skillIn(s, tier) {
   const m = String(r).match(/^NV\+(\d)$/);
   return m ? nv && +m[1] <= ex : true;
 }
-function linesFor(d, tier) {
+// noMagic: leave out spells (skills of type Magic), for missions such as "No magic"
+function linesFor(d, tier, noMagic = false) {
   const out = [];
   const enh = new Map((d.enhancements || []).map(e => [e.skill, e.steps?.[e.steps.length - 1]?.effects || []]));
   const push = (skill, list) => { for (const e of list || []) for (const line of String(e).split(/\n/)) if (line.trim()) out.push({ skill, line }); };
   for (const s of d.skills || []) {
-    if (!skillIn(s, tier)) continue;
+    if (!skillIn(s, tier) || (noMagic && s.type === 'Magic')) continue;
     // a skill with enhancements counts at its last step (+2 or +3): most players had them
     push(enh.has(s.name) ? `${s.name} +` : s.name, enh.has(s.name) ? enh.get(s.name) : s.effects);
   }
@@ -269,6 +270,9 @@ async function buildUnits() {
     for (const t of tiers) {
       const pr = profile(linesFor(d, t));
       pr.stats = statsFor(d, t);
+      // the same unit with its spells left out (a "No magic" mission), kept only where it differs
+      pr.spells = (d.skills || []).some(s => skillIn(s, t) && s.type === 'Magic');
+      if (pr.spells) pr.noMag = profile(linesFor(d, t, true));
       forms.push([t, pr]);
     }
     // release date on a Global clock: Japan ran about a year ahead, so a Japan-only date is moved forward a year
@@ -321,6 +325,17 @@ async function buildUnits() {
         pdps: lvl(powP, 1, 55, 80), mdps: lvl(powM, 1, 55, 80) };
       const row = [FAMILIES.map(f => lv[f] || 0).join(''), powP, powM, pr.els.join(','), Object.entries(pr.imp).map(([e, p]) => `${e}:${p}`).join(','),
         pr.imb.join(','), Object.entries(pr.kil).map(([r, p]) => `${r}:${p}`).join(','), pr.own.join(','), pr.ails.join(','), pr.stats || 0, pr.elsP.join(','), pr.elsM.join(','), Object.entries(pr.resEl).map(([e, p]) => `${e}:${p}`).join(',')];
+      // nm: "_S:1" when the form has spells, then what changes without them: lower job levels ("heal:1") and damage
+      // power ("_P:40,_M:0"); empty for a form with no spells
+      let nm = '';
+      if (pr.spells) {
+        const q = pr.noMag, qP = power(u, t, q.rawP, modP, 'P'), qM = power(u, t, q.rawM, modM, 'M');
+        const qlv = { ...Object.fromEntries(Object.entries(q.best).map(([f, [l]]) => [f, l])), pdps: lvl(qP, 1, 55, 80), mdps: lvl(qM, 1, 55, 80) };
+        const diff = FAMILIES.filter(f => (qlv[f] || 0) < (lv[f] || 0)).map(f => `${f}:${qlv[f] || 0}`);
+        const resDiff = Object.entries(pr.resEl).filter(([e, v]) => (q.resEl[e] || 0) < v).map(([e]) => `~${e}:${q.resEl[e] || 0}`); // element resistance from spells ("~water:0")
+        nm = ['_S:1', ...diff, ...(qP < powP ? [`_P:${qP}`] : []), ...(qM < powM ? [`_M:${qM}`] : []), ...resDiff].join(',');
+      }
+      row.push(nm);
       const key = JSON.stringify(row);
       if (!groups.has(key)) groups.set(key, { tiers: [], row });
       groups.get(key).tiers.push(t);
@@ -339,7 +354,7 @@ async function buildUnits() {
   const out = {
     about: 'Role profiles read from each unit\'s skill text by tools/ffbe-team.mjs. A row per group of forms that share a profile.',
     families: FAMILIES,
-    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl'],
+    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl', 'noMagic'],
     rows,
     anim: Object.fromEntries(all.filter(u => u.anim).map(u => [u.id, u.anim.replace(/^assets\/units\/anim\//, '')])),
     // the share of each animation's height that is empty under its solid pixels (tools/ffbe-ground.py): the
@@ -902,6 +917,58 @@ function battlesOf(text, look) {
   return battles.length || strategy.length || teams.length ? { battles, strategy, teams } : null;
 }
 const hpOfBox = box => num(String(fields(box).hp || '').replace(/[^\d]/g, '')) || 0;
+// The battles' missions, read for the Team Builder: { t: text, b: [battle labels], k: kind, ... }. Kinds:
+//   max (n, co: companion counted) / min: party size; turns (n); lb (n) / nolb; noko; items; nomagic (school: when only
+//   one school is barred; the app can't tell spell schools apart, so every spell is left out); spell: cast magic;
+//   has (ids, what): a unit with an ability ("Use Waterga") or a magic school ("Use white magic"); only (origin, co):
+//   units from one game; deal (el): damage of an element; cat / chain / esper / other: shown, not checked. "Complete the quest" and "No continues" are left out.
+function missionsOf(bat, M) {
+  const out = [];
+  for (const b of bat?.battles || []) for (const [t0] of b.missions || []) {
+    const t = cleanWiki(t0).trim();
+    if (!t || /^(complete|clear) the (quest|battle|stage)$|^no (continues?|escapes?)$/i.test(t)) continue;
+    let o = out.find(x => x.t === t);
+    if (o) { if (b.label && !o.b.includes(b.label)) o.b.push(b.label); continue; }
+    o = { t, b: b.label ? [b.label] : [] };
+    let m;
+    const co = /companion included/i.test(t);
+    if ((m = t.match(/^party of (\d+) or less/i))) Object.assign(o, { k: 'max', n: +m[1], co });
+    else if ((m = t.match(/^party of (\d+) or more/i))) Object.assign(o, { k: 'min', n: +m[1], co });
+    else if ((m = t.match(/^clear (?:with)?in (\d+) turns?|^defeat .+? (?:with)?in (?:within )?(\d+) turns?/i))) Object.assign(o, { k: 'turns', n: +(m[1] || m[2]) });
+    else if ((m = t.match(/^use (?:a|(\d+) or more) limit bursts?$/i))) Object.assign(o, { k: 'lb', n: +(m[1] || 1) });
+    else if (/^(?:no|don't use) limit bursts?/i.test(t)) o.k = 'nolb';
+    else if (/^clear without (?:an ally|any allies|a unit)(?: being)? k\.?o/i.test(t)) o.k = 'noko';
+    else if (/^use no more than \d+ limit bursts?/i.test(t)) o.k = 'other';
+    else if (/^no items?$|^use no more than \d+ items?/i.test(t)) o.k = 'items';
+    else if ((m = t.match(/^deal (fire|ice|lightning|water|wind|earth|light|dark) damage/i))) Object.assign(o, { k: 'deal', el: m[1].toLowerCase() });
+    else if (/^no (?:recovery|healing) magic$/i.test(t)) Object.assign(o, { k: 'nomagic', school: 'Recovery' });
+    else if ((m = t.match(/^no (?:(white|black|green|blue) )?magic$/i))) Object.assign(o, { k: 'nomagic', ...(m[1] ? { school: cap(m[1]) } : {}) });
+    else if ((m = t.match(/^use (white|black|green|blue) magic/i))) { const ids = M.school[cap(m[1])] || []; Object.assign(o, ids.length ? { k: 'has', what: `${cap(m[1])} magic`, ids } : { k: 'other' }); }
+    else if (/^use magic\b/i.test(t)) o.k = 'spell';
+    else if ((m = t.match(/^clear with only (.+?) category units/i))) { const org = M.origins.get(m[1].toLowerCase()); Object.assign(o, org ? { k: 'only', origin: org, co } : { k: 'cat' }); }
+    else if (/chain/i.test(t)) o.k = 'chain';
+    else if (/esper/i.test(t)) o.k = 'esper';
+    else if ((m = t.match(/^use (?:the )?(.+?)(?: \d+ or more times)?$/i))) { const ids = M.skill.get(m[1].toLowerCase()) || []; Object.assign(o, ids.length ? { k: 'has', what: m[1], ids: ids.slice(0, 400) } : { k: 'other' }); }
+    else o.k = 'other';
+    out.push(o);
+  }
+  return out;
+}
+const cap = s => s[0].toUpperCase() + s.slice(1).toLowerCase();
+// for missions: ability and limit burst names -> unit ids, magic school -> units that can cast it, origin names
+async function missionIndex(uidx) {
+  const skill = new Map(), school = {}, origins = new Map();
+  const oi = uidx.fields.indexOf('origin');
+  for (const [id, r] of Object.entries(uidx.rows)) {
+    if (r[oi]) origins.set(String(r[oi]).toLowerCase(), r[oi]);
+    const d = await readJson(path.join(DATA, 'units', `${id}.json`)).catch(() => null);
+    if (!d) continue;
+    const names = new Set([...(d.skills || []).map(x => x.name), ...(Array.isArray(d.lbs) ? d.lbs : Object.values(d.lbs || {})).map(x => x?.name), d.lb?.name].filter(Boolean).map(x => String(x).toLowerCase()));
+    for (const n of names) { if (!skill.has(n)) skill.set(n, []); skill.get(n).push(id); }
+    for (const [sc, lv] of Object.entries(d.kit?.magic || {})) if (lv > 0) (school[sc] ??= []).push(id);
+  }
+  return { skill, school, origins };
+}
 async function buildEvents() {
   const [ix, wikiGl, wikiJp, uidx, fresh] = await Promise.all([readJson(path.join(DATA, 'events-index.json')), readJson(path.join(CACHE, 'wiki', 'events.json')),
     readJson(path.join(CACHE, 'wiki', 'events-jp.json')).catch(() => ({})), readJson(path.join(DATA, 'units.json')), readJson(FRESH).catch(() => ({ pages: {} }))]);
@@ -934,6 +1001,7 @@ async function buildEvents() {
     unit: (name, r) => { const id = unitByName[evServer].get(name.toLowerCase()); return [name, 1, id ? 'u' : '', id || null, id ? uidx.rows[id][at('icon')] || '' : '', r || null]; },
   };
   await fs.mkdir(path.join(DATA, 'battles'), { recursive: true });
+  const MI = await missionIndex(uidx);
   const battleKeys = new Set();
   // pass 1: every boss box with the attacks written under it
   const events = [], library = new Map(); // boss name -> [{ key, title, list, pattern }] for bosses the wiki lists twice
@@ -945,6 +1013,7 @@ async function buildEvents() {
     evServer = r[1] === 'JP' ? 'JP' : 'GL';
     const bat = battlesOf(text, look);
     if (bat) { await writeJson(path.join(DATA, 'battles', `${key}.json`), bat); battleKeys.add(key); }
+    const missions = missionsOf(bat, MI);
     const bonus = bonusUnits(text, byName);
     const sources = [[text, ''], ...linkedFights(text).map(t => [page(t), t]).filter(([x]) => x && /\{\{\s*Boss Infobox/i.test(x))];
     const groups = [];
@@ -971,7 +1040,7 @@ async function buildEvents() {
       });
     }
     if (!groups.length && !bonus.length) continue;
-    events.push({ key, r, title, groups, bonus });
+    events.push({ key, r, title, groups, bonus, missions });
   }
   // pass 2: a boss with no attacks listed takes them from where the wiki lists the same boss: another difficulty on the
   // same page, a rerun, the Japan page; said on the page, with a link to that event
@@ -979,7 +1048,7 @@ async function buildEvents() {
   await fs.mkdir(path.join(DATA, 'team-events'), { recursive: true });
   const rows = {};
   const n = { boss: 0, listed: 0, borrowed: 0, tips: 0, none: 0, pattern: 0, bonus: 0, linked: 0, clears: 0 };
-  for (const { key, r, title, groups: raw, bonus } of events) {
+  for (const { key, r, title, groups: raw, bonus, missions } of events) {
     const text = page(title);
     let tips;
     const groups = raw.map(g => ({ label: g.label, bosses: g.raw.map(({ box, abil, pat, form }) => {
@@ -1006,7 +1075,7 @@ async function buildEvents() {
     if (clears.length) n.clears++;
     if (raw.some(g => g.label.includes(': ') && page(g.label.split(': ')[0]))) n.linked++;
     await writeJson(path.join(DATA, 'team-events', `${key}.json`), { key, title: r[0], wiki: title, groups, bonus,
-      ...(clears.length ? { clears } : {}), ...(strategy.lines.length ? { strategy: strategy.lines } : {}), ...(strategy.units.length ? { strategyUnits: strategy.units } : {}) });
+      ...(clears.length ? { clears } : {}), ...(strategy.lines.length ? { strategy: strategy.lines } : {}), ...(strategy.units.length ? { strategyUnits: strategy.units } : {}), ...(missions.length ? { missions } : {}) });
     const races = [...new Set(groups.flatMap(g => g.bosses.flatMap(b => b.races)))];
     const weak = [...new Set(groups.flatMap(g => g.bosses.flatMap(b => Object.entries(b.res).filter(([, v]) => typeof v === 'number' && v < 0).map(([e]) => e))))];
     rows[key] = [r[0], r[1], r[3], r[5], groups.length, groups.reduce((m, g) => m + g.bosses.length, 0), bonus.length, weak.join(','), races.join(','), groups.map(g => g.label).join('|')];

@@ -31,13 +31,12 @@ function teamData() {
   return (dataP ??= Promise.all([load('data/team-units.json'), unitIndex()]).then(([tu, ui]) => {
     if (!tu) return null;
     const FAM = tu.families;
-    const kv = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(x => { const [k, v] = x.split(':'); return [k, +v]; }));
     const list = s => (s || '').split(',').filter(Boolean);
     const decode = r => {
-      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl] = r;
+      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl, nm] = r;
       const lv = {};
       FAM.forEach((f, i) => (lv[f] = +levels[i] || 0));
-      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl) };
+      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl), nm: nm || '', sp: /(^|,)_S:1/.test(nm || '') };
     };
     const cache = new Map();
     const profiles = id => {
@@ -57,6 +56,30 @@ function tierOf(copy, profs) {
   const t = copy.f === 'NV+' ? 'NV3' : copy.f === 'NV' ? `NV${copy.ex || 0}` : String(parseInt(copy.f, 10));
   return all.includes(t) ? t : all[all.length - 1];
 }
+const kv = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(x => { const [k, v] = x.split(':'); return [k, +v]; }));
+// the profile with its spells left out ("No magic" missions): the build stores only what changes (nm): lowered role
+// levels, damage power (_P, _M) and element resistance (~el); _S = the form casts spells at all
+const nmCache = new WeakMap();
+function noMagic(p) {
+  if (!p.nm) return p;
+  if (nmCache.has(p)) return nmCache.get(p);
+  const o = kv(p.nm), lv = { ...p.lv }, resEl = { ...p.resEl };
+  for (const [k, v] of Object.entries(o)) {
+    if (k in lv) lv[k] = v;
+    else if (k[0] === '~') { if (v) resEl[k.slice(1)] = v; else delete resEl[k.slice(1)]; }
+  }
+  const q = { ...p, lv, resEl, nm: '', sp: false, powP: '_P' in o ? o._P : p.powP, powM: '_M' in o ? o._M : p.powM,
+    imp: lv.imperil ? p.imp : {}, imb: lv.imbue ? p.imb : [] };
+  nmCache.set(p, q);
+  return q;
+}
+const mCache = new WeakMap();
+// a member as it fights without spells (same object when nothing changes)
+const nmView = m => {
+  if (!m || !m.p.nm) return m;
+  if (!mCache.has(m)) { const p = noMagic(m.p); mCache.set(m, { ...m, p, pow: Math.max(p.powP, p.powM) }); }
+  return mCache.get(m);
+};
 const tierLabel = t => (!t || t === 'all' ? '' : t.startsWith('NV') ? (t === 'NV0' ? 'NV' : `NV EX${t[2]}`) : `${t}★`);
 function member(D, id, tier, o = {}) {
   const u = D.ui.byId.get(id), profs = D.profiles(id);
@@ -78,8 +101,9 @@ const typePill = t => h('span.ttype', { 'data-tone': cfg().types[t]?.tone || 'st
 /* =========================================================
    Scoring: how well a party meets a list of needs
    ========================================================= */
-// ctx: { weak: Set, resist: Set, races: [], bonus: Map(id -> pct), clear: Map(id -> how many clears used it) }
-function ctxOf(needs, ev) {
+// ctx: { weak: Set, resist: Set, races: [], bonus: Map(id -> pct), clear: Map(id -> how many clears used it),
+//        res: { el: resistance % } over the fight's bosses (null without any), noMag: a "No magic" mission is on }
+function ctxOf(needs, ev, bosses = [], mis = []) {
   const weak = new Set(needs.filter(n => n.k === 'el').map(n => n.el));
   const resist = new Set(needs.filter(n => n.k === 'avoid').map(n => n.el));
   const races = needs.filter(n => n.k === 'race').flatMap(n => n.races);
@@ -89,15 +113,39 @@ function ctxOf(needs, ev) {
   const clear = new Map();
   for (const cl of ev?.clears || []) for (const x of [...cl.units, ...(cl.friend ? [cl.friend] : [])]) for (const id of x.ids) clear.set(id, (clear.get(id) || 0) + 1);
   for (const id of ev?.strategyUnits || []) clear.set(id, (clear.get(id) || 0) + 0.5);
-  return { weak, resist, races, bonus, clear };
+  // the bosses' own resistances, weighted by HP (a 2-billion-HP boss counts more than its adds); immune = 100%
+  let res = null;
+  const withRes = (bosses || []).filter(b => b.res && Object.keys(b.res).length);
+  if (withRes.length) {
+    res = {};
+    const tot = withRes.reduce((a, b) => a + (b.hp || 1), 0);
+    for (const b of withRes) for (const [e, v] of Object.entries(b.res)) res[e] = (res[e] || 0) + (v === 'null' ? 100 : +v || 0) * (b.hp || 1) / tot;
+  }
+  return { weak, resist, races, bonus, clear, res, noMag: mis.some(m => m.k === 'nomagic') };
 }
+// how much of a unit's damage lands: its best element against the bosses' resistances (weak -100% doubles it,
+// resisted or immune keeps 30%: it may have other attacks); without listed resistances, weak / resisted needs
+const elMult = (els, c) => (!els.length ? 1 : c.res ? Math.max(...els.map(e => Math.min(2, Math.max(0.3, 1 - (c.res[e] || 0) / 100))))
+  : els.some(e => c.weak.has(e)) ? 1.2 : c.resist.size && els.every(e => c.resist.has(e)) ? 0.6 : 1);
 function dmgOf(m, c) {
-  const f = els => (!els.length ? 1 : els.some(e => c.weak.has(e)) ? 1.2 : c.resist.size && els.every(e => c.resist.has(e)) ? 0.6 : 1);
+  if (c.noMag) m = nmView(m);
+  const f = els => elMult(els, c);
   const k = m.p.own.some(r => c.races.includes(r)) ? 1.1 : 1;
   return Math.max(m.p.powP * f(m.p.elsP), m.p.powM * f(m.p.elsM)) * k;
 }
 // one need against the party: s in 0..1, and who answers it
 function meet(n, ms, c) {
+  if (c.noMag) ms = ms.map(nmView);
+  if (n.k === 'has') {
+    const ids = n.set ??= new Set(n.ids);
+    const by = ms.filter(m => ids.has(m.id));
+    return { s: by.length ? 1 : 0, by };
+  }
+  if (n.k === 'spell') {
+    // a spell in its skills, or a magic school in its kit (spells it learns and casts from its magic list)
+    const by = ms.filter(m => m.p.sp || (!c.noMag && m.u.kit?.some(k => k.startsWith('magic|'))));
+    return { s: by.length ? 1 : 0, by };
+  }
   if (n.k === 'fam') {
     const prov = ms.filter(m => (m.p.lv[n.fam] || 0) > 0).sort((a, b) => b.p.lv[n.fam] - a.p.lv[n.fam]);
     const top = prov.length ? prov[0].p.lv[n.fam] : 0, min = n.min || 2;
@@ -159,6 +207,32 @@ function meet(n, ms, c) {
   }
   return { s: 0, by: [] };
 }
+// the fight's needs with the chosen missions folded in: a turn limit wants more damage, "No KOs" more defence,
+// "No items" healing and cleanses of its own, "Use a limit burst" an LB filler; "Use Waterga", "Use magic" and
+// "Deal fire damage" become needs of their own. The party size and "only FFIX units" missions limit who is picked
+// instead (slotCap, narrow); "No magic" scores every unit without its spells (ctx.noMag).
+function withMissions(needs, mis) {
+  if (!mis.length) return needs;
+  let ns = needs.map(n => ({ ...n }));
+  const why = m => `Mission: ${m.t}.`;
+  const note = (n, m) => { n.why = n.why ? `${n.why} ${why(m)}` : why(m); };
+  const bump = (test, f, m) => ns.forEach(n => { if (test(n)) { n.w = Math.round(n.w * f * 100) / 100; if (m && f > 1) note(n, m); } });
+  const famIn = ids => n => n.k === 'fam' && ids.includes(n.fam);
+  const want = (fid, w, m, min = 2) => { const n = ns.find(famIn([fid])); if (n) { n.w = Math.max(n.w, w); n.min = Math.max(n.min || 1, min); note(n, m); } else ns.push({ k: 'fam', fam: fid, min, w, why: why(m) }); };
+  for (const m of mis) {
+    if (m.k === 'turns') {
+      bump(n => ['dmg', 'el', 'neutral', 'reflect', 'race'].includes(n.k) || famIn(['breaks', 'imperil', 'buffs'])(n), 1.5, m);
+      if (!ns.some(n => n.k === 'dmg')) ns.push({ k: 'dmg', w: 3, why: why(m) });
+    } else if (m.k === 'lb') want('lb', 2, m);
+    else if (m.k === 'nolb') ns = ns.filter(n => !famIn(['lb'])(n));
+    else if (m.k === 'noko') { bump(n => famIn(['mitig', 'heal', 'guard', 'ptank', 'mtank', 'elres'])(n) || n.k === 'resel', 1.3, m); bump(famIn(['raise']), 0.5); }
+    else if (m.k === 'items') { want('heal', 2, m); bump(famIn(['status', 'raise', 'mp']), 1.3, m); }
+    else if (m.k === 'spell') ns.push({ k: 'spell', w: 2, why: why(m) });
+    else if (m.k === 'has') ns.push({ k: 'has', ids: m.ids, what: m.what, w: 3, why: why(m) });
+    else if (m.k === 'deal') { const n = ns.find(x => x.k === 'el' && x.el === m.el); if (n) { n.w = Math.max(n.w, 2.5); note(n, m); } else ns.push({ k: 'el', el: m.el, w: 2.5, why: why(m) }); }
+  }
+  return ns;
+}
 // tie = the small bonus for a second provider: it steers auto-pick but is not shown in the fit %
 function score(ms, needs, c, tie = true) {
   let got = 0;
@@ -175,12 +249,13 @@ const maxOf = needs => needs.filter(n => n.k !== 'avoid').reduce((a, n) => a + n
 const fitPct = (ms, needs, c) => Math.max(0, Math.min(100, Math.round((score(ms, needs, c, false) / Math.max(1, maxOf(needs))) * 100)));
 
 /* ---------- auto-pick: greedy fill, then single swaps until none helps ---------- */
-function autoPick(slots, friend, pool, all, needs, c, fillFriend) {
+// most = how many of the five slots may be filled (a "Party of 4 or less" mission)
+function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.length) {
   const team = slots.map(s => (s && s.pin ? s : null));
   let fr = friend && friend.pin ? friend : null;
   const party = () => [...team.filter(Boolean), ...(fr ? [fr] : [])];
   const used = (i) => new Set(team.filter((m, j) => m && j !== i).map(m => m.key));
-  const free = team.map((m, i) => (m ? null : i)).filter(i => i !== null);
+  const free = team.map((m, i) => (m ? null : i)).filter(i => i !== null).slice(0, Math.max(0, most - team.filter(Boolean).length));
   const best = (i) => {
     const taken = used(i);
     let top = null, topV = -Infinity;
@@ -245,6 +320,10 @@ export async function teamView() {
     byDate: pick('od') !== '0', // with an event: only units out by its start date
     // the party leader (a slot, 0-4), whose leader skill the party gets; null = the first member with a leader skill
     lead: /^[0-9]$/.test(pick('ld') || '') ? +pick('ld') : null,
+    // the event's missions to build for (indexes into its missions list)
+    ms: new Set(String(pick('ms') || '').split('.').filter(x => /^\d+$/.test(x)).map(Number)),
+    // "Another team": units set aside by earlier presses (name keys), and what they were set aside for
+    skip: new Set(), skipF: new Set(), skipFor: '',
   };
   for (const m of st.slots) if (m) m.owned = !!box.units[m.id];
   // parties from an imported game save (Campaign page): each member at the form and EX level it has in the game
@@ -267,7 +346,7 @@ export async function teamView() {
   let EV = null; // the chosen event's file
   const save = () => {
     const enc = m => (m ? `${m.id}~${m.tier}${m.pin ? '~1' : ''}` : '');
-    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0', ld: st.lead ?? '' };
+    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0', ld: st.lead ?? '', ms: EV && st.ms.size ? [...st.ms].sort((a, b) => a - b).join('.') : '' };
     const q = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null));
     history.replaceState(null, '', `#/team${q.toString() ? `?${q}` : ''}`);
     store.set(scoped('team.last'), o);
@@ -314,12 +393,22 @@ export async function teamView() {
   };
   const isRes = (m, res = reserves()) => !m.friend && res.has(m.id);
   // a friend's unit is never one of your reserves; units come back at the best form out by the cutoff
-  const narrow = (pool, friend = false, res = reserves(), cut = cutoff()) => pool.filter(m => friend || !st.noRes || !res.has(m.id)).map(m => dated(m, cut)).filter(Boolean);
+  // and with a "Clear with only FFIX category units" mission on, only units from that game (the friend too when the
+  // mission says "Companion included")
+  const narrow = (pool, friend = false, res = reserves(), cut = cutoff()) => {
+    const only = misOn().find(m => m.k === 'only' && (!friend || m.co));
+    return pool.filter(m => (friend || !st.noRes || !res.has(m.id)) && (!only || m.u.origin === only.origin)).map(m => dated(m, cut)).filter(Boolean);
+  };
   const leftOutWhy = () => [st.noRes && reserves().size ? 'your reserves' : null, cutoff() ? `units not out by ${fmt.date(cutoff().date, true)}` : null].filter(Boolean);
 
   const goalOf = () => T.goals.find(g => g.id === st.goal) || null;
   const noGoal = () => !EV && !goalOf();
-  const needsNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.needs || [] : goalOf()?.needs || []);
+  const misOn = () => (EV?.missions ? [...st.ms].map(i => EV.missions[i]).filter(Boolean) : []);
+  const needsNow = () => (EV ? withMissions(EV.groups[st.d ?? EV.groups.length - 1]?.needs || [], misOn()) : goalOf()?.needs || []);
+  const bossesNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.bosses || [] : []);
+  const ctxNow = needs => ctxOf(needs, EV, bossesNow(), misOn());
+  // how many of the five slots a "Party of N or less" mission allows (the friend counts when "Companion included")
+  const slotCap = () => Math.min(T.slots, ...misOn().filter(m => m.k === 'max').map(m => m.n - (m.co && (st.friend || st.fillFriend) ? 1 : 0)));
   const party = () => [...st.slots.filter(Boolean), ...(st.friend ? [st.friend] : [])];
 
   /* ---------- page parts (each redrawn by draw()) ---------- */
@@ -350,7 +439,7 @@ export async function teamView() {
 
   function draw() {
     save();
-    const needs = needsNow(), c = ctxOf(needs, EV), ms = party();
+    const needs = needsNow(), c = ctxNow(needs), ms = c.noMag ? party().map(nmView) : party();
     drawStatus(needs, c, ms);
     drawFloor(needs, c);
     drawCtl();
@@ -418,7 +507,9 @@ export async function teamView() {
     const bases = h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: store.get('unit.base', true) || null, onchange(e) { store.set('unit.base', e.target.checked); floorEl.classList.toggle('nobase', !e.target.checked); } }), h('span', 'Show bases'));
     put(ctlEl, 
       h('div.tctl-row',
-        h('button.btn.gold', { type: 'button', onclick: runAuto, disabled: noGoal() || null, title: noGoal() ? 'Pick a goal or an event first' : null }, 'Auto-pick'),
+        h('button.btn.gold', { type: 'button', onclick: () => runAuto(), disabled: noGoal() || null, title: noGoal() ? 'Pick a goal or an event first' : null }, 'Auto-pick'),
+        h('button.btn.sm', { type: 'button', onclick: () => runAuto(true), disabled: noGoal() || !st.slots.some(m => m && !m.pin) || null,
+          title: 'Set the units picked now aside (not the kept ones) and pick a different team. Press again for more; Auto-pick starts over.' }, 'Another team'),
         h('button.btn.sm.ghost', { type: 'button', onclick() {
           const keep = { slots: st.slots.slice(), friend: st.friend };
           st.slots = st.slots.map(() => null); st.friend = null; draw();
@@ -438,22 +529,39 @@ export async function teamView() {
           loadSaveParty(i); draw();
           undoToast(`${p.name} loaded`, () => { st.slots = keep; draw(); });
         } }, p.name, p.active ? ' ★' : '') : null)))) : null,
-      h('p.fine', 'Auto-pick keeps any unit you marked ', h('b', 'Keep'), ' (tap a slot) and fills the rest. ', st.pool === 'all' ? 'Every unit: a plan for units you do not own yet.' : 'Your box: each unit at its best copy.'));
+      h('p.fine', 'Auto-pick keeps any unit you marked ', h('b', 'Keep'), ' (tap a slot) and fills the rest; ', h('b', 'Another team'), ' sets the units it picked aside and tries again. ', st.pool === 'all' ? 'Every unit: a plan for units you do not own yet.' : 'Your box: each unit at its best copy.'));
   }
-  function runAuto() {
+  // what "Another team" sets units aside for: a new goal, event, stage, pool or missions starts over
+  const skipKey = () => JSON.stringify([st.ev, st.d, st.goal, st.pool, [...st.ms].sort(), st.noRes, st.byDate]);
+  // another = "Another team": set the current picks (not the kept ones) aside, and pick again from the rest
+  function runAuto(another = false) {
     if (noGoal()) { toast('Pick a goal or an event first: auto-pick needs something to build for.'); return; }
     const full = st.pool === 'all' ? allPool() : boxPool();
     if (!full.length) { toast('Your box is empty: add units in My Box, or auto-pick from Every unit.'); return; }
     const res = reserves(), cut = cutoff();
-    const pool = narrow(full, false, res, cut);
-    if (!pool.length) { toast(`Every unit to pick from is left out (${leftOutWhy().join(' and ')}). Turn a Leave out switch off.`); return; }
-    const needs = needsNow(), c = ctxOf(needs, EV);
+    const keep = { skip: new Set(st.skip), skipF: new Set(st.skipF), skipFor: st.skipFor };
+    if (!another || st.skipFor !== skipKey()) { st.skip.clear(); st.skipF.clear(); }
+    st.skipFor = skipKey();
+    if (another) {
+      for (const m of st.slots) if (m && !m.pin) st.skip.add(m.key);
+      if (st.friend && !st.friend.pin) st.skipF.add(st.friend.key);
+    }
+    const pool = narrow(full, false, res, cut).filter(m => !st.skip.has(m.key));
+    if (!pool.length) {
+      Object.assign(st, keep);
+      toast(another ? 'Every unit to pick from has been in a team already: press Auto-pick to start over.' : `Every unit to pick from is left out (${leftOutWhy().join(' and ')}). Turn a Leave out switch off.`);
+      return;
+    }
+    const needs = needsNow(), c = ctxNow(needs);
     const before = { slots: st.slots.slice(), friend: st.friend };
-    const r = autoPick(st.slots, st.friend, pool, narrow(allPool(), true, res, cut), needs, c, st.fillFriend);
+    const most = slotCap();
+    const r = autoPick(st.slots, st.friend, pool, narrow(allPool(), true, res, cut).filter(m => !st.skipF.has(m.key)), needs, c, st.fillFriend, most);
     st.slots = r.team.map(m => (m ? { ...m, owned: !!readBox().units[m.id] } : null));
     st.friend = r.friend;
     draw();
-    undoToast(`Picked ${st.slots.filter(Boolean).length} unit${st.slots.filter(Boolean).length === 1 ? "" : "s"}${st.friend && !before.friend ? ' and a friend' : ''}`, () => { st.slots = before.slots; st.friend = before.friend; draw(); });
+    const n = st.slots.filter(Boolean).length;
+    undoToast(`${another ? 'Another team: picked' : 'Picked'} ${n} unit${n === 1 ? '' : 's'}${st.friend && !before.friend ? ' and a friend' : ''}${most < T.slots ? ` (mission: ${most} slot${most === 1 ? '' : 's'})` : ''}${another ? ` · ${st.skip.size} set aside` : ''}`,
+      () => { st.slots = before.slots; st.friend = before.friend; Object.assign(st, keep); draw(); });
   }
   function undoToast(msg, undo) {
     document.querySelectorAll('.toast.undo').forEach(t => t.remove());
@@ -480,6 +588,7 @@ export async function teamView() {
           return h('button.chip.sm', { type: 'button', 'aria-pressed': String(t === m.tier), onclick() { setM({ ...member(D, m.id, t, { friend: isF, pin: m.pin }), owned: m.owned }); dlg.close(); draw(); } }, tierLabel(t), mine ? ' ★' : '');
         }))) : null,
       brings,
+      altsFor(i, m, () => dlg.close()),
       h('div.bd-foot.tsheet-foot',
         h('div.tsheet-acts',
           h('button.btn.sm', { type: 'button', onclick() { dlg.close(); openPicker(i); } }, 'Change'),
@@ -496,6 +605,45 @@ export async function teamView() {
     document.body.append(dlg);
     dlg.showModal();
     bringsList(m).then(n => put(brings, n));
+  }
+  // the closest swaps for a slot: the three units that fit this party best in its place, with what each adds or
+  // loses against the needs ("+ Magic cover, − Water resistance") and the fit it would give; tap one to swap
+  function altsFor(i, m, close) {
+    if (noGoal()) return null;
+    const isF = i === 'f';
+    const needs = needsNow(), c = ctxNow(needs);
+    const others = party().filter(x => x !== m);
+    const own = Object.keys(readBox().units).length;
+    const pool = isF ? narrow(allPool(), true) : narrow(st.pool === 'all' || !own ? allPool() : boxPool(), false);
+    const taken = new Set(others.filter(x => !x.friend).map(x => x.key));
+    const as = x => (isF ? { ...x, friend: true } : x);
+    const top = pool.filter(x => x.id !== m.id && (isF || !taken.has(x.key))).map(x => [x, score([...others, as(x)], needs, c)])
+      .sort((a, b) => b[1] - a[1] || b[0].pow - a[0].pow).slice(0, 3).map(([x]) => x);
+    if (!top.length) return null;
+    const now = [...others, m], fit0 = fitPct(now, needs, c);
+    const diff = x => {
+      const then = [...others, as(x)], gain = [], lose = [];
+      for (const n of needs) {
+        if (n.k === 'avoid') continue;
+        const d = meet(n, then, c).s - meet(n, now, c).s;
+        if (d >= 0.25) gain.push([n.w * d, needLabel(n)]); else if (d <= -0.25) lose.push([-n.w * d, needLabel(n)]);
+      }
+      const pickTop = l => l.sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, t]) => t);
+      return { gain: pickTop(gain), lose: pickTop(lose), fit: fitPct(then, needs, c) };
+    };
+    return h('div.talts', h('p.fg-l', 'Closest alternatives'),
+      h('ul.talts-l', top.map(x => {
+        const d = diff(x), df = d.fit - fit0;
+        return h('li', h('button.tprow', { type: 'button', onclick() {
+          const nm = { ...x, friend: isF, owned: !!readBox().units[x.id], pin: false };
+          if (isF) st.friend = nm; else st.slots[i] = nm;
+          close(); draw();
+        } },
+        img(x.u.icon, '', { w: 56, h: 38, cls: 'uic' }),
+        h('span.tp-t', h('b', x.name), h('span.dim', ` ${tierLabel(x.tier)}`), !isF && readBox().units[x.id] && st.pool === 'all' ? h('span.tp-mine', 'In box') : null,
+          h('span.talts-d.small', d.gain.map(t => h('span.talts-g', `+${t}`)), d.lose.map(t => h('span.talts-x', `−${t}`)), !d.gain.length && !d.lose.length ? h('span.dim', 'Covers the same needs') : null)),
+        h('span.tp-gain', { title: 'The fit with this unit instead' }, `${d.fit}%`, df ? h('span.dim.small', ` ${df > 0 ? '+' : '−'}${Math.abs(df)}`) : null)));
+      })));
   }
   // what one unit brings: each role at Light or better, with the effect line behind it
   async function bringsList(m) {
@@ -518,7 +666,7 @@ export async function teamView() {
     const isF = i === 'f';
     let tab = isF ? 'all' : st.pool === 'all' && !Object.keys(readBox().units).length ? 'all' : Object.keys(readBox().units).length ? 'box' : 'all';
     let type = null, q = '', shown = 40;
-    const needs = needsNow(), c = ctxOf(needs, EV);
+    const needs = needsNow(), c = ctxNow(needs);
     const others = () => party().filter(m => m !== (isF ? st.friend : st.slots[i]));
     const listEl = h('ul.tpick'), countEl = h('p.status-line', { role: 'status' });
     const input = h('input.search-in.local', { type: 'search', placeholder: 'Search by name', 'aria-label': 'Search units', autocomplete: 'off', enterkeyhint: 'search' });
@@ -585,10 +733,11 @@ export async function teamView() {
       h('div.tev-head',
         h('a.tev-ban', { href: `#/event/${EV.key}` }, bannerImg(artFor(EV.key, (evIdx || []).find(r => r.id === EV.key)?.banner), EV.title, false, EV.title)),
         h('div.tev-t', h('p.tev-name', EV.title), h('div.tev-acts', h('a.btn.sm', { href: `#/event/${EV.key}` }, 'Event page'),
-          h('button.btn.sm.ghost', { type: 'button', onclick() { st.ev = null; EV = null; draw(); } }, 'Change event')))),
+          h('button.btn.sm.ghost', { type: 'button', onclick() { st.ev = null; EV = null; st.ms.clear(); draw(); } }, 'Change event')))),
       EV.groups.length > 1 ? h('div.fgroup', { role: 'group', 'aria-label': 'Difficulty or stage' }, h('span.fg-l', 'Difficulty / stage'),
         h('div.fg-chips', EV.groups.map((x, j) => h('button.chip', { type: 'button', 'aria-pressed': String(j === st.d), onclick() { st.d = j; draw(); } }, x.label)))) : null,
       g.bosses.length ? h('div.tbosses', g.bosses.map(bossCard)) : h('p.dim', 'This event lists bonus units but no boss.'),
+      EV.missions?.length ? [h('h3.sub', 'Missions'), missionList(ms, c)] : null,
       h('h3.sub', 'What to bring'),
       bringRows(needs, c, ms),
       h('h3.sub', 'Recommended types'),
@@ -600,6 +749,31 @@ export async function teamView() {
       EV.strategy?.length ? h('details.tstrat', h('summary', 'Strategy notes from the wiki'), h('ul.small', EV.strategy.map(t => h('li', { class: t.startsWith('· ') ? 'sub' : null }, t.replace(/^· /, '')))), strategyUnits()) : null,
       h('p.fine', 'Boss data from the event\'s wiki page. The wiki does not list every attack, and the game may have changed a fight later: treat this as a starting point.'));
   }
+  // the event's missions: tick the ones you are going for, and the needs, pool and slots follow
+  function missionList(ms, c) {
+    const own = st.slots.filter(Boolean), cap = slotCap();
+    const state = m => {
+      if (!st.ms.has(EV.missions.indexOf(m))) return null;
+      if (m.k === 'max') { const n = own.length + (m.co && st.friend ? 1 : 0); return n > m.n ? ['gap', `${n} in the party`] : ['have', `Auto-pick fills ${cap} slot${cap === 1 ? '' : 's'}`]; }
+      if (m.k === 'min') return ['have', 'Fine'];
+      if (m.k === 'only') { const off = [...own, ...(m.co && st.friend ? [st.friend] : [])].filter(x => x.u.origin !== m.origin); return off.length ? ['gap', `Not from ${m.origin}: ${off.map(x => x.name).join(', ')}`] : ['have', `Only ${m.origin} units are picked`]; }
+      if (m.k === 'has' || m.k === 'spell') { const r = meet(m.k === 'has' ? { k: 'has', ids: m.ids } : { k: 'spell' }, ms, c); return r.by.length ? ['have', r.by.map(x => x.name).join(', ')] : ['gap', ms.length ? 'Nobody in this party' : 'Needed']; }
+      if (m.k === 'deal') { const r = meet({ k: 'el', el: m.el }, ms, c); return r.s > 0.3 ? ['have', r.by.map(x => x.name).join(', ')] : ['gap', ms.length ? 'Nobody in this party' : 'Needed']; }
+      if (m.k === 'nomagic') return ['note', `Units are scored without their spells${m.school ? ' (the builder cannot tell spell schools apart, so all of them)' : ''}`];
+      if (m.k === 'turns' || m.k === 'noko' || m.k === 'items' || m.k === 'lb' || m.k === 'nolb') return ['note', 'Weighed into what to bring'];
+      if (m.k === 'esper') return ['note', 'Any esper does: not checked'];
+      return ['note', 'Not checked by the builder'];
+    };
+    const ul = h('ul.tmis', EV.missions.map((m, j) => {
+      const on = st.ms.has(j), s2 = state(m);
+      return h('li.tmis-r', { 'data-s': s2?.[0] || null },
+        h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: on || null, onchange(e) { if (e.target.checked) st.ms.add(j); else st.ms.delete(j); draw(); } }),
+          h('span', m.t)),
+        m.b?.length && EV.missions.some(x => x.b?.join() !== m.b.join()) ? h('p.tmis-b.dim.small', `Battle${m.b.length > 1 ? 's' : ''}: ${m.b.join(', ')}`) : null,
+        s2 ? h('p.tmis-s.small', s2[1]) : null);
+    }));
+    return h('div', ul, h('p.fine', 'Tick the missions you are going for: auto-pick, the fit and what to bring follow them. Party size and "only … units" limit who is picked; chain, esper and other missions are listed but not checked.'));
+  }
   async function drawEventPicker() {
     const idx = await evIndex();
     const input = h('input.search-in.local', { type: 'search', placeholder: `Search ${fmt.num(idx.length)} events with boss data`, 'aria-label': 'Search events', value: evQuery.q, autocomplete: 'off', enterkeyhint: 'search' });
@@ -608,7 +782,7 @@ export async function teamView() {
       const q = input.value.trim();
       evQuery.q = q;
       const res = q ? search(idx.map(r => ({ id: r.id, name: r.title, words: [r.server, r.races, r.weak, r.labels] })), q).map(x => idx.find(r => r.id === x.entry.id)) : idx;
-      put(list, ...res.slice(0, 12).map(r => h('li', h('button.tevrow', { type: 'button', async onclick() { st.ev = r.id; st.d = null; await loadEvent(); draw(); } },
+      put(list, ...res.slice(0, 12).map(r => h('li', h('button.tevrow', { type: 'button', async onclick() { st.ev = r.id; st.d = null; st.ms.clear(); await loadEvent(); draw(); } },
         bannerImg(artFor(r.id, r.banner), '', false, r.title),
         h('span.tev-rt', h('b', r.title), h('span.dim.small', `${fmt.date(r.start, true)} · ${r.server === 'JP' ? 'Japan' : 'Global'} · ${r.bosses} boss${r.bosses === 1 ? '' : 'es'}${r.bonus ? ` · ${r.bonus} bonus units` : ''}`),
           h('span.tev-els', (r.weak ? r.weak.split(',') : []).map(e => img(elCfg(e).icon, `Weak to ${elCfg(e).label}`, { w: 20, h: 20, cls: 'elic' })), r.races ? h('span.dim.small', ` ${r.races.replace(/,/g, ', ')}`) : null))))),
@@ -646,7 +820,7 @@ export async function teamView() {
         // one entry per attack (a five-column table broke words on phones): the name with its target, type and element, then the effect
         h('ul.tatk-l', a.list.map(([name, eff, tgt, type, el]) => h('li', h('b', name), [tgt, type, el].filter(Boolean).length ? h('span.tatk-tags', [tgt, type, el].filter(Boolean).join(' · ')) : null, eff ? h('p', eff) : null)))) : null);
   }
-  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k);
+  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k === 'has' ? `A unit with ${n.what}` : n.k === 'spell' ? 'A unit that casts magic' : n.k);
   function bringRows(needs, c, ms) {
     const sorted = [...needs].sort((a, b) => b.w - a.w);
     // with the date limit on, a job no unit out by then has at all is said plainly (it isn't the party's fault)

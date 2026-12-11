@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.18",
+    "date": "2026-12-11",
+    "changes": [
+      "Team Builder: each event now lists its missions. Tick the ones you are going for and auto-pick, the fit and What to bring follow them: a turn limit asks for more damage, breaks and buffs; No KOs for more mitigation, healing and cover; No items for healing and cleanses of the party's own; Use a limit burst for an LB filler, No limit bursts drops it; Use Waterga, Use white magic, Use magic and Deal fire damage need a unit that can. Party of 4 or less fills only that many slots (the friend counts when the mission says Companion included), Clear with only FFXIII units picks only units from that game, and No magic scores every unit without its spells. Chain, esper and other missions are listed but not checked.",
+      "Team Builder: damage is now scored against the bosses' own element resistances (weighted by their HP), using each unit's damage elements: a fire hitter counts double against a boss that takes 100% more fire damage, and much less against one that resists fire.",
+      "Team Builder: Another team, next to Auto-pick, sets the units it picked aside (not the ones you keep) and builds a different team from the rest. Press it again for more; Undo brings the last team back, and Auto-pick starts over.",
+      "Team Builder: tapping a slot now shows the three closest alternatives for it, with what each adds or loses against the fight's needs (for example +Magic cover, −Water resistance) and the fit it would give. Tap one to swap it in.",
+      "Fixed: v1.0.16 and v1.0.17 had lost the units' magic schools (the Magic filter on Units, the magic tags on unit pages, and the magic-based roles). They are back."
+    ]
+  },
+  {
     "version": "1.0.17",
     "date": "2026-12-10",
     "changes": [
