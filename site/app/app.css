@@ -1161,6 +1161,12 @@ dialog.tpicker { width: min(640px, calc(100vw - 16px)); }
 .copy-res { padding-top: 8px; }
 .tp-gain { font: 800 13px var(--f-ui); color: var(--t-green); }
 .tsheet-brings { margin: 10px 0; }
+.tpli { display: flex; align-items: center; gap: 2px; }
+.tpli .tprow { flex: 1; min-width: 0; }
+.tp-ex { flex: none; width: var(--tap); height: var(--tap); border: 0; border-radius: 6px; background: none; color: var(--faint); font-size: 15px; cursor: pointer; }
+.tp-ex:hover, .tp-ex:focus-visible { color: var(--t-red); background: rgba(255,255,255,.05); }
+.texcl { margin-top: 6px; }
+.texcl p { margin: 0 0 4px; }
 .talts { margin: 6px 0 10px; }
 .talts-l { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
 .talts-d { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 2px; }

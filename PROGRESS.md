@@ -589,3 +589,8 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Another team button (`runAuto(true)`, skip sets reset on context change, Undo restores them); Closest alternatives in the slot pop-up (`altsFor`).
 - [x] Fixed: `units.json` / `units/*.json` restored from upstream 39fe4329 and role tags rebuilt: running `ffbe-kit.mjs` without the datamine cache had emptied `kit.magic` in v1.0.16–1.0.17.
 - [x] Checked: 31-event run 93.8% of needs covered, 0 page errors; Party of 4 fills 4 slots; only FFXIII picks FFXIII units; Another team gives new units each press.
+
+## Phase 55: exclude units v1.0.19 (2026-12-11)
+- [x] Exclude in the slot pop-up (takes the unit out of the party, with Undo) and a ✕ on each picker row; excluded names are kept on the device (`team.exclude`) and dropped in `narrow()`, so auto-pick, Another team, the friend slot, alternatives and recommendations all skip every version of the unit.
+- [x] Leave out lists excluded units: tap a chip to bring one back, or Bring all back (with Undo).
+- [x] `tools/ffbe-team-test.mjs --browser` checks it: 30 passed.

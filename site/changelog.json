@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.19",
+    "date": "2026-12-11",
+    "changes": [
+      "Team Builder: you can now exclude any unit, owned or not. Tap it in a slot and choose Exclude, or tap the ✕ next to it in the unit picker. Auto-pick, Another team, the friend slot, the closest alternatives and the recommended units then leave it out, every version of it. Excluded units are listed under Leave out: tap one to bring it back, or Bring all back."
+    ]
+  },
+  {
     "version": "1.0.18",
     "date": "2026-12-11",
     "changes": [

@@ -289,6 +289,33 @@ if (process.argv.includes('--browser')) {
     });
     assert.ok(origins.length === 6 && origins.every(o => o === 'FFXIII'), origins.join(', '));
   });
+  await test('Exclude: the unit leaves the party and is never picked, offered or recommended until brought back', async () => {
+    await p.evaluate(() => localStorage.removeItem('ffbe:team.exclude'));
+    await go(`ev=${EVS[0]}`); await auto();
+    const first = (await names())[0];
+    await p.locator('.tslot').first().click(); await p.locator('dialog button', { hasText: /^Exclude$/ }).click(); await p.waitForTimeout(300);
+    assert.ok(!(await names()).includes(first), 'still in the party');
+    for (let k = 0; k < 3; k++) { await auto(k ? 'Another team' : /^Auto-pick$/); assert.ok(!(await names()).includes(first), `picked again (press ${k + 1})`); }
+    await p.locator('.tslot').nth(1).click(); await p.waitForSelector('.talts li');
+    assert.ok(!(await p.locator('.talts li b').allInnerTexts()).includes(first), 'offered as an alternative');
+    await p.locator('dialog button', { hasText: /^Close$/ }).click();
+    assert.ok(!(await p.locator('.trecs .trec-n').allInnerTexts()).includes(first), 'still recommended');
+    // the picker: search for it, it is gone; exclude a second unit from the picker's ✕
+    await p.locator('.tslot').nth(1).click(); await p.locator('dialog button', { hasText: /^Change$/ }).click();
+    await p.locator('dialog .search-in').fill(first); await p.waitForTimeout(400);
+    assert.ok(!(await p.locator('dialog .tprow b').allInnerTexts()).includes(first), 'in the picker');
+    await p.locator('dialog .search-in').fill(''); await p.waitForTimeout(400);
+    const second = await p.locator('dialog .tprow b').first().innerText();
+    await p.locator('dialog .tp-ex').first().click(); await p.waitForTimeout(300);
+    assert.ok(!(await p.locator('dialog .tprow b').allInnerTexts()).includes(second), 'picker ✕ did not exclude');
+    await p.locator('dialog button', { hasText: /^Close$/ }).click();
+    assert.deepEqual((await p.locator('.texcl .chip').allInnerTexts()).map(t => t.replace(/\s*✕/, '')).sort(), [first, second, 'Bring all back'].sort());
+    // kept after a reload, and the chip brings it back
+    await p.reload(); await p.waitForSelector('.texcl');
+    await p.locator('.texcl .chip', { hasText: 'Bring all back' }).click(); await p.waitForTimeout(300);
+    assert.equal(await p.locator('.texcl .chip').count(), 0);
+    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage['ffbe:team.exclude'] || '{}')), {});
+  });
   await test('no page errors', () => assert.deepEqual(errs, []));
   await b.close();
 }

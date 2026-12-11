@@ -392,14 +392,23 @@ export async function teamView() {
     return member(D, m.id, t, o);
   };
   const isRes = (m, res = reserves()) => !m.friend && res.has(m.id);
+  // units excluded from the Team Builder (any unit, owned or not, by name so every version of it goes): auto-pick,
+  // the picker, the friend slot, the alternatives and the recommendations all leave them out. Kept on this device.
+  const excluded = () => store.get('team.exclude', {});
+  const setExcluded = (m, on) => {
+    const x = { ...excluded() };
+    if (on) x[m.key] = m.name; else delete x[m.key];
+    store.set('team.exclude', x);
+  };
   // a friend's unit is never one of your reserves; units come back at the best form out by the cutoff
   // and with a "Clear with only FFIX category units" mission on, only units from that game (the friend too when the
   // mission says "Companion included")
   const narrow = (pool, friend = false, res = reserves(), cut = cutoff()) => {
     const only = misOn().find(m => m.k === 'only' && (!friend || m.co));
-    return pool.filter(m => (friend || !st.noRes || !res.has(m.id)) && (!only || m.u.origin === only.origin)).map(m => dated(m, cut)).filter(Boolean);
+    const ex = excluded();
+    return pool.filter(m => !ex[m.key] && (friend || !st.noRes || !res.has(m.id)) && (!only || m.u.origin === only.origin)).map(m => dated(m, cut)).filter(Boolean);
   };
-  const leftOutWhy = () => [st.noRes && reserves().size ? 'your reserves' : null, cutoff() ? `units not out by ${fmt.date(cutoff().date, true)}` : null].filter(Boolean);
+  const leftOutWhy = () => [Object.keys(excluded()).length ? 'units you excluded' : null, st.noRes && reserves().size ? 'your reserves' : null, cutoff() ? `units not out by ${fmt.date(cutoff().date, true)}` : null].filter(Boolean);
 
   const goalOf = () => T.goals.find(g => g.id === st.goal) || null;
   const noGoal = () => !EV && !goalOf();
@@ -522,7 +531,8 @@ export async function teamView() {
           h('span', `Units in my reserves (${fmt.num(reserves().size)})`)),
         EV ? h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.byDate || null, onchange(e) { st.byDate = e.target.checked; draw(); } }),
           h('span', evRow()?.start ? `Units not out by the event (${fmt.date(evRow().start, true)}, ${evRow().server === 'JP' ? 'Japan' : 'Global'})` : 'Units not out by the event')) : null,
-        reserves().size ? null : h('p.small.dim', 'Mark reserves in My Box (tap a unit) or here (tap a slot).')),
+        reserves().size ? null : h('p.small.dim', 'Mark reserves in My Box (tap a unit) or here (tap a slot).'),
+        excludedList()),
       saveParties.length ? h('div.fgroup', { role: 'group', 'aria-label': 'Your parties in the game' }, h('span.fg-l', 'Your parties in the game'),
         h('div.fg-chips', acct.parties.map((p, i) => (p.members.some(m => m?.uid) ? h('button.chip', { type: 'button', 'aria-pressed': String(isSaveParty(i)), title: p.active ? 'The party in use when the save was made' : null, onclick() {
           const keep = st.slots.slice();
@@ -534,6 +544,14 @@ export async function teamView() {
   // what "Another team" sets units aside for: a new goal, event, stage, pool or missions starts over
   const skipKey = () => JSON.stringify([st.ev, st.d, st.goal, st.pool, [...st.ms].sort(), st.noRes, st.byDate]);
   // another = "Another team": set the current picks (not the kept ones) aside, and pick again from the rest
+  // the units excluded so far: tap one to bring it back
+  function excludedList() {
+    const ex = Object.entries(excluded()).sort((a, b) => cmp(a[1], b[1]));
+    if (!ex.length) return h('p.small.dim', 'To keep a unit out of every pick, tap it in a slot or the picker and choose Exclude.');
+    return h('div.texcl', h('p.small', `Excluded units (${fmt.num(ex.length)}): never picked or recommended. Tap one to bring it back.`),
+      h('div.fg-chips', ex.map(([k, name]) => h('button.chip.sm', { type: 'button', 'aria-label': `Bring back ${name}`, onclick() { setExcluded({ key: k }, false); draw(); toast(`${name} can be picked again`); } }, name, h('span', { 'aria-hidden': 'true' }, ' ✕'))),
+        ex.length > 1 ? h('button.chip.sm', { type: 'button', onclick() { const keep = excluded(); store.set('team.exclude', {}); draw(); undoToast('Every excluded unit is back', () => { store.set('team.exclude', keep); draw(); }); } }, 'Bring all back') : null));
+  }
   function runAuto(another = false) {
     if (noGoal()) { toast('Pick a goal or an event first: auto-pick needs something to build for.'); return; }
     const full = st.pool === 'all' ? allPool() : boxPool();
@@ -594,6 +612,14 @@ export async function teamView() {
           h('button.btn.sm', { type: 'button', onclick() { dlg.close(); openPicker(i); } }, 'Change'),
           h('button.btn.sm.ghost', { type: 'button', 'aria-pressed': String(!!m.pin), onclick() { m.pin = !m.pin; dlg.close(); draw(); } }, m.pin ? 'Kept: let auto-pick change it' : 'Keep for auto-pick'),
           h('button.btn.sm.ghost', { type: 'button', onclick() { setM(null); dlg.close(); draw(); } }, 'Remove'),
+          h('button.btn.sm.ghost', { type: 'button', title: 'Take it out of the party and never pick or recommend it (every version of it)', onclick() {
+            const keep = { slots: st.slots.slice(), friend: st.friend };
+            setExcluded(m, true);
+            st.slots = st.slots.map(x => (x && x.key === m.key ? null : x));
+            if (st.friend?.key === m.key) st.friend = null;
+            dlg.close(); draw();
+            undoToast(`${m.name} excluded: it won't be picked or recommended`, () => { setExcluded(m, false); st.slots = keep.slots; st.friend = keep.friend; draw(); });
+          } }, 'Exclude'),
           !isF && copies.length ? h('button.btn.sm.ghost', { type: 'button', 'aria-pressed': String(isRes(m)), onclick() {
             const on = !isRes(m); setReserve(m.id, on); dlg.close(); draw();
             toast(on ? `${m.name} is in your reserves${st.noRes ? ': auto-pick and the picker leave it out' : ''}` : `${m.name} is out of your reserves`);
@@ -693,11 +719,11 @@ export async function teamView() {
         list = pool.map(m => [m, score([...others(), isF ? { ...m, friend: true } : m], needs, c) - base]).sort((a, b) => b[1] - a[1] || b[0].pow - a[0].pow).map(([m]) => m);
       }
       countEl.textContent = (list.length ? `${fmt.num(list.length)} units${q.trim() ? '' : ', best fit for this party first'}` : '')
-        + (gone ? `${list.length ? ' · ' : ''}${fmt.num(gone)} left out (${[!isF && st.noRes && res.size ? 'reserves' : null, cut ? `not out by ${fmt.date(cut.date, true)}` : null].filter(Boolean).join(', ')})` : '');
+        + (gone ? `${list.length ? ' · ' : ''}${fmt.num(gone)} left out (${[Object.keys(excluded()).length ? 'excluded' : null, !isF && st.noRes && res.size ? 'reserves' : null, cut ? `not out by ${fmt.date(cut.date, true)}` : null].filter(Boolean).join(', ')})` : '');
       put(listEl, ...(list.length ? list.slice(0, shown).map(m => {
         const dup = !isF && taken.has(m.key);
         const gain = score([...others(), isF ? { ...m, friend: true } : m], needs, c) - base;
-        return h('li', h('button.tprow', { type: 'button', disabled: dup || null, onclick() {
+        return h('li.tpli', h('button.tprow', { type: 'button', disabled: dup || null, onclick() {
           const nm = { ...m, friend: isF, owned: !!readBox().units[m.id], pin: false };
           if (isF) st.friend = nm; else st.slots[i] = nm;
           dlg.close(); draw();
@@ -706,7 +732,11 @@ export async function teamView() {
         h('span.tp-t', h('b', m.name), h('span.dim', ` ${tierLabel(m.tier)}`), readBox().units[m.id] && tab === 'all' ? h('span.tp-mine', 'In box') : null,
           !isF && res.has(m.id) ? h('span.tp-res', 'Reserve') : null,
           h('span.tp-types', typesOf(m.p, 3).map(typePill), dup ? h('span.dim.small', ' Already in the party') : null)),
-        h('span.tp-gain', { title: 'How much this unit adds to the fit' }, gain > 0.05 ? `+${Math.round((gain / Math.max(1, maxOf(needs))) * 100)}%` : '')));
+        h('span.tp-gain', { title: 'How much this unit adds to the fit' }, gain > 0.05 ? `+${Math.round((gain / Math.max(1, maxOf(needs))) * 100)}%` : '')),
+        h('button.tp-ex', { type: 'button', title: `Exclude ${m.name}: never picked or recommended`, 'aria-label': `Exclude ${m.name}`, onclick() {
+          setExcluded(m, true); drawList(); draw();
+          undoToast(`${m.name} excluded`, () => { setExcluded(m, false); drawList(); draw(); });
+        } }, '✕'));
       }) : [h('li.dim', tab === 'box' ? 'No unit in your box matches. Try Every unit, or add units in My Box.' : 'No unit matches.')]),
       list.length > shown ? h('li', h('button.more-btn', { type: 'button', onclick() { shown += 60; drawList(); } }, `Show more (${fmt.num(list.length - shown)} left)`)) : null);
     };
