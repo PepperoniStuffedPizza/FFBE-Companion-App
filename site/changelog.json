@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.22",
+    "date": "2026-12-11",
+    "changes": [
+      "Team Builder: roles that don't stack in the game (mitigation, breaks, ATK/MAG buffs, imperils, covers, DEF/SPR buffs, element resistance, killers, imbues) no longer give auto-pick a bonus for a second unit with the same role: only the strongest counts. Healing, raise, cleanses, dispels, LB fill and MP still do, as a backup or because they add up. Over all 870 events the fit is unchanged (98.6%), and auto-pick leans a little less on the same few tanks and supports."
+    ]
+  },
+  {
     "version": "1.0.21",
     "date": "2026-12-11",
     "changes": [

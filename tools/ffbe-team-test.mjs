@@ -129,6 +129,14 @@ await test('"Use magic": a unit with spells or a magic school counts, a pure fig
   assert.equal(T.meet({ k: 'spell' }, [mk('Mage', { nm: '_S:1' })], c).s, 1);
   assert.equal(T.meet({ k: 'spell' }, [mk('Learner', { kit: ['magic|Black'] })], c).s, 1);
 });
+await test('roles that don\'t stack: a second mitigator earns nothing, a second healer still earns the backup bonus', () => {
+  const c = T.ctxOf([], null);
+  const mit = [{ k: 'fam', fam: 'mitig', min: 2, w: 2 }], heal = [{ k: 'fam', fam: 'heal', min: 2, w: 2 }];
+  const a = mk('Mitigator A', { lv: { mitig: 3 } }), b = mk('Mitigator B', { lv: { mitig: 3 } }), h1 = mk('Healer A', { lv: { heal: 3 } }), h2 = mk('Healer B', { lv: { heal: 3 } });
+  near(T.score([a, b], mit, c) - T.score([a], mit, c), 0, 'second mitigator');
+  near(T.score([h1, h2], heal, c) - T.score([h1], heal, c), 0.1, 'second healer (0.05 x weight 2)');
+  assert.equal(T.fitPct([h1, h2], heal, c), T.fitPct([h1], heal, c), 'the bonus is never in the fit %');
+});
 await test('Party of 4 or less: auto-pick fills at most 4 slots, a kept unit included', () => {
   const pool = Array.from({ length: 8 }, (_, i) => mk(`U${i}`, { powP: 40 + i }));
   const r = T.autoPick([null, null, null, null, null], null, pool, [], [{ k: 'dmg', w: 3 }], T.ctxOf([], null), false, 4);

@@ -155,7 +155,10 @@ function meet(n, ms, c) {
       const have = new Set(ms.flatMap(m => m.p.ails));
       if (!n.ails.every(a => have.has(a))) s *= 0.6;
     }
-    return { s, by: prov, level: top, extra: top >= min && prov.length > 1 && prov[1].p.lv[n.fam] >= min - 1 ? 0.05 : 0 };
+    // a second unit with the role earns a small bonus only where the game adds them up or a backup helps (game.json
+    // "stacks": healing, raise, cleanses, dispels, LB fill, MP). Mitigation, breaks, buffs, imperils, covers, DEF/SPR buffs,
+    // element resistance, killers and imbues don't stack: only the strongest counts, so a second one is worth nothing.
+    return { s, by: prov, level: top, extra: fam(n.fam).stacks && top >= min && prov.length > 1 && prov[1].p.lv[n.fam] >= min - 1 ? 0.05 : 0 };
   }
   if (n.k === 'el') {
     const deal = ms.filter(m => (m.p.powP && m.p.elsP.includes(n.el)) || (m.p.powM && m.p.elsM.includes(n.el)));
