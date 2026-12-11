@@ -1171,6 +1171,7 @@ dialog.tpicker { width: min(640px, calc(100vw - 16px)); }
 .tg-role { color: var(--cyan); font-size: 13px; } .tg-sum { font-size: 13px; }
 .tg-tbl td, .tg-tbl th { vertical-align: top; text-align: left; }
 .tg-tbl .ilink { display: inline-flex; align-items: center; gap: 6px; }
+.tg-own { margin: 0; padding: 0 10px 6px; }
 .tg-why { margin: 2px 0 0; font-size: 12.5px; color: var(--t-green); }
 .tg-alt { margin: 2px 0 0; font-size: 12px; }
 .tg-date { white-space: nowrap; font-size: 12px; }

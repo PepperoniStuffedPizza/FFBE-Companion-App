@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.21",
+    "date": "2026-12-11",
+    "changes": [
+      "Team Builder, Equipment and abilities: each unit's own passives are now counted first, at the form it is held at (enhancements at their last step). Gear then shares the game's caps with them: a unit with its own 200% killer against the boss's race only gets killers up to 300%, +% stats stop at +400% and doublehand at +300%. Its own bonuses are built on, too: a unit with a katana passive is handed a katana, and a unit that can dual wield on its own no longer spends a materia slot on Dual Wield.",
+      "Each unit's gear card now lists its own passives that matter for gear (stats, killers, doublehand, weapon bonuses, resistances, evade, LB), and the totals in its summary include them."
+    ]
+  },
+  {
     "version": "1.0.20",
     "date": "2026-12-11",
     "changes": [

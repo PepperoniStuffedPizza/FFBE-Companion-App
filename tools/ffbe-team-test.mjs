@@ -244,6 +244,34 @@ await test('gear: an ability and its + step are never both on one unit', () => {
   const mats = ['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean);
   assert.deepEqual(mats, ['Power++']);
 });
+await test('own passives: a unit already at the 300% killer cap takes no killer materia (without them it would)', () => {
+  const f = fightW({}, { races: ['Humans'] });
+  const items = [gi('Man-Eater', 'Materia', 'Materia', { fx: { 'kP~Humans': 75 } }), gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] })];
+  const mats = r => ['M1', 'M2', 'M3', 'M4'].map(k => r.set[k]?.name).filter(Boolean);
+  assert.ok(mats(Gr.optimize(hitter(), f, items)).includes('Man-Eater'), 'no killer even without passives');
+  assert.ok(!mats(Gr.optimize(hitter(), f, items, { 'kP~Humans': 300 })).includes('Man-Eater'), 'took a killer past the cap');
+});
+await test('own passives: a unit with its own katana bonus is handed a katana over a slightly stronger sword', () => {
+  const items = [gi('Katana', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 120, 0, 0, 0] })];
+  assert.equal(Gr.optimize(hitter(), fightW({}), items).set.R?.name, 'Sword');
+  assert.equal(Gr.optimize(hitter(), fightW({}), items, { 't~Katana~ATK': 100 }).set.R?.name, 'Katana');
+});
+await test('own passives: a unit that can dual wield on its own spends no slot on Dual Wield', () => {
+  const items = [gi('Sword A', 'Weapon', 'Sword', { st: [0, 0, 150, 0, 0, 0] }), gi('Sword B', 'Weapon', 'Sword', { st: [0, 0, 140, 0, 0, 0] }), gi('Dual Wield', 'Materia', 'Materia', { dw: true })];
+  const r = Gr.optimize(hitter(), fightW({}), items, { dw: 1 });
+  assert.ok(r.dual, 'not dual wielding');
+  assert.ok(!Object.values(r.set).some(x => x?.name === 'Dual Wield'), 'wasted a slot on Dual Wield');
+});
+await test('own passives: doublehand from the unit and the gear share the 300% cap', () => {
+  const m = hitter();
+  const items = [gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] }), gi('Doublehand', 'Materia', 'Materia', { fx: { dATK: 100 } })];
+  const r = Gr.optimize(m, fightW({}), items, { DATK: 250 });
+  near(r.tot.ATK, 300 + 100 * (1 + 300 / 100), 'ATK = base + weapon x (1 + 300% capped)');
+});
+await test('own passives: +% stats from the unit count once, with the gear, up to +400%', () => {
+  const r = Gr.optimize(hitter(), fightW({}), [gi('Power', 'Materia', 'Materia', { fx: { pATK: 100 } })], { pATK: 350 });
+  near(r.tot.ATK, 300 * (1 + 400 / 100), 'ATK = base x (1 + 400% capped)');
+});
 await test('gear: the date limit (a Japan event compares Global dates a year earlier)', () => {
   const x = gi('New Sword', 'Weapon', 'Sword', { date: '2019-05-01' });
   assert.equal(Gr.gearOut(x, { date: '2019-04-30', jp: false }), false);
@@ -327,6 +355,12 @@ await test('gear data: exclusive gear names real units, slots and two-handed fla
   const slots = new Set(['Weapon', 'Shield', 'Head', 'Body', 'Accessory', 'Materia']);
   const bad = Object.entries(gear.rows).filter(([, r]) => !slots.has(r[F('slot')]) || (r[F('who')] && r[F('who')].split('|').some(n => !names.has(n))) || (r[F('flags')].includes('2') && r[F('slot')] !== 'Weapon'));
   assert.equal(bad.length, 0, bad.slice(0, 5).map(([k, r]) => `${k} ${r[0]}`).join('\n'));
+});
+await test('unit passives: read for each form (Supreme Deva Akstar: Human killers, katana bonus, doublehand)', async () => {
+  const P = JSON.parse(await fs.readFile(path.join(DATA, 'team-passives.json'), 'utf8')).rows;
+  const fx = Gr.passivesOf(P, '100027427', 'NV3');
+  assert.ok(fx['kP~Humans'] >= 125 && fx['t~Katana~ATK'] >= 50 && fx.DATK > 0, JSON.stringify(fx));
+  assert.ok(Object.keys(P).length > 1500, `${Object.keys(P).length} units with passives`);
 });
 await test('gear data: effects read right on known items (Ribbon, Genji Glove, Engulfing Light++)', () => {
   const F = k => gear.fields.indexOf(k), by = n => Object.values(gear.rows).find(r => r[0] === n);
@@ -448,6 +482,7 @@ if (process.argv.includes('--browser')) {
     const off = await dates();
     assert.ok(off.some(d => d > '2017-07-14'), 'nothing newer with the limit off');
     assert.match(p.url(), /gd=0/);
+    assert.ok((await p.locator('.tg-own').count()) > 0 && (await p.locator('.tg-own').first().innerText()).includes('own passives'), 'own passives line missing');
   });
   await test('no page errors', () => assert.deepEqual(errs, []));
   await b.close();

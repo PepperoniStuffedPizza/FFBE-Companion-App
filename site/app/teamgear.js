@@ -3,8 +3,10 @@
 // against their races, resistance to the elements and ailments they use, and the stats the unit's job needs.
 // Picking units never looks at gear (team.js); this only suggests what to put on them.
 // Data: data/team-gear.json (tools/ffbe-team.mjs gear): Global equipment and materia with their stats and passives.
-// Not counted: the unit's own passives (its own doublehand, killers…), espers, enhancements, how many copies you own,
-// and conditions other than the weapon type held. A rough guide, like the rest of the builder.
+// The unit's own passives (data/team-passives.json: killers, +% stats, doublehand, weapon-type bonuses, dual wield) are
+// counted first, so gear shares the game's caps with them and builds on them.
+// Not counted: espers, gear enhancements, how many copies you own, and conditions other than the weapon type held.
+// A rough guide, like the rest of the builder.
 import { G, load, h, fmt } from './core.js';
 import { itemIcon } from './items.js';
 
@@ -28,6 +30,16 @@ export const gearData = () => (gearP ??= load('data/team-gear.json').then(d => {
       fam: r[F('name')].replace(/\s*\++$/, '').toLowerCase() };
   });
 }));
+
+// each form's own passives (data/team-passives.json): the set starts from them, so caps are shared and gear builds on them
+const kvFx = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(x => { const i = x.lastIndexOf(':'); return [x.slice(0, i), +x.slice(i + 1)]; }));
+let pasP;
+export const passivesData = () => (pasP ??= load('data/team-passives.json').then(d => d?.rows || {}));
+export function passivesOf(P, id, tier) {
+  const rows = P?.[id] || [];
+  const r = rows.find(([ts]) => ts.split(' ').includes(tier)) || rows[rows.length - 1];
+  return r ? kvFx(r[1]) : {};
+}
 
 /* ---------- the fight, as gear sees it ---------- */
 // bosses: the current fight's bosses; c: the builder's context (res: element resistances, races, weak / resist sets)
@@ -82,7 +94,7 @@ const sumOf = items => {
 const elFactor = (e, f) => (f.res ? Math.min(2, Math.max(0.1, 1 - (f.res[e] || 0) / 100)) : f.weak.has(e) ? 1.25 : f.resist.has(e) ? 0.75 : 1);
 function evaluate(rest, x, wpn, shield, U) {
   const { m, f, role, w } = U;
-  const fx = k => (rest.fx[k] || 0) + (x?.fx[k] || 0);
+  const fx = k => (rest.fx[k] || 0) + (x?.fx[k] || 0) + (U.pas[k] || 0); // the unit's own passives count toward every cap
   const single = wpn.length === 1, dual = wpn.length === 2;
   const base = m.p.stats || [4000, 200, 200, 200, 200, 200];
   const tot = {};
@@ -120,14 +132,15 @@ function evaluate(rest, x, wpn, shield, U) {
 /* ---------- the set: right hand, left hand, head, body, two accessories, four materia ---------- */
 export const SLOTS = [['R', 'Right hand'], ['L', 'Left hand'], ['Head', 'Head'], ['Body', 'Body'], ['A1', 'Accessory'], ['A2', 'Accessory'], ['M1', 'Materia'], ['M2', 'Materia'], ['M3', 'Materia'], ['M4', 'Materia']];
 // items: every item allowed (date filter already applied); returns { set, alts, tot, v, role, dual }
-export function optimize(m, f, items) {
+// pas: the unit's own passives (passivesOf)
+export function optimize(m, f, items, pas = {}) {
   const can = new Set((m.u.kit || []).filter(k => k.startsWith('equip|')).map(k => k.slice(6)));
   const mine = items.filter(x => !x.who || x.who.has(m.key));
   const ofSlot = { weapon: mine.filter(x => x.slot === 'Weapon' && can.has(x.type)), shield: mine.filter(x => x.slot === 'Shield' && can.has(x.type)),
     Head: mine.filter(x => x.slot === 'Head' && can.has(x.type)), Body: mine.filter(x => x.slot === 'Body' && can.has(x.type)),
     acc: mine.filter(x => x.slot === 'Accessory'), mat: mine.filter(x => x.slot === 'Materia') };
-  const role = roleOf(m), U = { m, f, role, w: weights(role, m, f) };
-  const innateDW = (m.u.kit || []).includes('trait|Dual Wield');
+  const role = roleOf(m), U = { m, f, role, w: weights(role, m, f), pas };
+  const innateDW = (m.u.kit || []).includes('trait|Dual Wield') || !!pas.dw;
   // mode: 'shield' (a shield or nothing in the left hand), 'free' (left hand kept empty: doublehand), 'dual' (two weapons)
   // grant: the item that lets a unit without the trait hold two weapons (kept in its slot for that try)
   const run = (mode, grant = null) => {
@@ -191,7 +204,7 @@ export function optimize(m, f, items) {
 }
 
 /* ---------- what an item brings, in words ---------- */
-export function reasons(x, U, f, wpn) {
+export function reasons(x, U, f, wpn, max = 5) {
   const out = [];
   const w = U.w;
   STAT.forEach((s, i) => { if (x.st[i] && w[s]) out.push(`${x.st[i] > 0 ? '+' : ''}${x.st[i]} ${s}`); });
@@ -223,23 +236,27 @@ export function reasons(x, U, f, wpn) {
   if (x.fx.lbf) out.push(`+${x.fx.lbf}% LB fill`);
   if (x.fx.lbt) out.push(`+${x.fx.lbt} LB per turn`);
   if (x.fx.mpr) out.push(`${x.fx.mpr}% MP per turn`);
-  return out.slice(0, 5);
+  return out.slice(0, max);
 }
 
 /* ---------- the section ---------- */
 // party: the members; fight: fightOf(); cut: { date, jp } or null (the date limit); then draws each unit's set
 // out by the cutoff? Item dates are Global dates: a Japan event compares them a year earlier (Japan ran about a year ahead)
 export const gearOut = (x, cut) => !cut || !x.date || (cut.jp ? `${+x.date.slice(0, 4) - 1}${x.date.slice(4)}` : x.date) <= cut.date;
-export function gearCards(party, fight, items, cut) {
+// P: the passives file (passivesData)
+export function gearCards(party, fight, items, cut, P = {}) {
   const pool = items.filter(x => gearOut(x, cut));
   return party.map(m => {
-    const r = optimize(m, fight, pool);
-    const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight) };
+    const pas = passivesOf(P, m.id, m.tier);
+    const r = optimize(m, fight, pool, pas);
+    const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight), pas };
+    const total = key => (pas[key] || 0) + SLOTS.reduce((s, [k]) => s + (r.set[k]?.fx[key] || 0), 0);
     const wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon');
     const main = r.role === 'mag' ? 'MAG' : r.role === 'phys' ? 'ATK' : r.role === 'hybrid' ? 'ATK' : r.role === 'heal' ? 'SPR' : 'HP';
     const kill = fight.races.length && (r.role === 'phys' || r.role === 'mag' || r.role === 'hybrid')
-      ? Math.round(fight.races.reduce((a, rc) => a + Math.min(300, SLOTS.reduce((s, [k]) => s + (r.set[k]?.fx[`k${r.role === 'mag' ? 'M' : 'P'}~${rc}`] || 0), 0)), 0) / fight.races.length) : 0;
-    const res = Object.keys(fight.els).map(e => [e, Math.min(100, SLOTS.reduce((s, [k]) => s + (r.set[k]?.fx[`r~${e}`] || 0), 0))]).filter(([, v]) => v > 0);
+      ? Math.round(fight.races.reduce((a, rc) => a + Math.min(300, total(`k${r.role === 'mag' ? 'M' : 'P'}~${rc}`)), 0) / fight.races.length) : 0;
+    const res = Object.keys(fight.els).map(e => [e, Math.min(100, total(`r~${e}`))]).filter(([, v]) => v > 0);
+    const own = reasons({ st: [0, 0, 0, 0, 0, 0], fx: pas, els: [], slot: 'Passive', dw: !!pas.dw }, U, fight, wpn, 14);
     const row = ([k, label]) => {
       const x = r.set[k];
       return h('tr', h('th', { scope: 'row' }, label, k === r.locked ? h('span.dim.small', ' (for dual wield)') : null),
@@ -250,6 +267,7 @@ export function gearCards(party, fight, items, cut) {
     };
     return h('details.tgear', h('summary', h('b', m.name), m.friend ? h('span.dim', ' (friend)') : null, h('span.tg-role', ` · ${ROLE_WORDS[r.role]}`),
       h('span.tg-sum.dim', ` · ${main} ${fmt.num(Math.round(r.tot[main] || 0))}${kill ? ` · +${kill}% vs ${fight.races.join(', ')}` : ''}${res.length ? ` · ${res.map(([e, v]) => `${elLabel(e)} ${v}%`).join(', ')}` : ''}${r.dual ? ' · two weapons' : ''}`)),
+      h('p.tg-own.small', h('span.dim', 'Its own passives (counted first, so the gear adds to them up to the game\'s caps): '), own.length ? own.join(' · ') : 'none that change gear'),
       h('div.tbl-wrap', h('table.tbl.tg-tbl', h('caption.sr', `Suggested gear for ${m.name}`),
         h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
         h('tbody', SLOTS.map(row)))));

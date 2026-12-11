@@ -247,6 +247,20 @@ function linesFor(d, tier, noMagic = false) {
   if (d.lb) push(`LB ${d.lb.name}`, d.lb.max);
   return out;
 }
+// the form's own passives, read like an item's (gearEffects): what the Equipment section starts from, so its suggestions
+// share the caps with them (killers, +% stats, doublehand) and lean on them (a katana for a unit with a katana passive).
+// Enhanced passives count at their last step, like the rest of the builder; "dw:1" = the form can hold two weapons.
+function passiveFx(d, tier) {
+  const enh = new Map((d.enhancements || []).map(e => [e.skill, e.steps?.[e.steps.length - 1]?.effects || []]));
+  const lines = [];
+  for (const s of d.skills || []) {
+    if (s.type !== 'Passive' || !skillIn(s, tier)) continue;
+    for (const e of (enh.has(s.name) ? enh.get(s.name) : s.effects) || []) lines.push(...String(e).split(/\n/).map(x => x.trim()).filter(Boolean));
+  }
+  const fx = gearEffects(lines);
+  if (lines.some(l => /equip two one-handed weapons|^dual wield/i.test(l))) fx.dw = 1;
+  return Object.entries(fx).map(([k, v]) => `${k}:${v}`).join(',');
+}
 const statsFor = (d, tier) => {
   const st = d.stats || [];
   if (!st.length) return null;
@@ -274,6 +288,7 @@ async function buildUnits() {
       // the same unit with its spells left out (a "No magic" mission), kept only where it differs
       pr.spells = (d.skills || []).some(s => skillIn(s, t) && s.type === 'Magic');
       if (pr.spells) pr.noMag = profile(linesFor(d, t, true));
+      pr.passive = passiveFx(d, t);
       forms.push([t, pr]);
     }
     // release date on a Global clock: Japan ran about a year ahead, so a Japan-only date is moved forward a year
@@ -314,11 +329,12 @@ async function buildUnits() {
     const job = kind === 'P' ? /physical attacker|^attacker$/i.test(u.role) : /magic attacker|mage/i.test(u.role);
     return Math.max(1, Math.min(100, Math.round(0.45 * modPct(raw) + 0.4 * eraOf(u, t) + (job ? 15 : 0))));
   };
-  const rows = {};
+  const rows = {}, passiveRows = {};
   let files = 0;
   await fs.mkdir(path.join(DATA, 'team'), { recursive: true });
   for (const u of all) {
     const groups = new Map(); // a profile's text -> tiers that share it
+    const pas = {}; // tier -> the form's own passives (team-passives.json)
     const notes = {};
     for (const [t, pr] of u.forms) {
       const powP = power(u, t, pr.rawP, modP, 'P'), powM = power(u, t, pr.rawM, modM, 'M');
@@ -337,6 +353,7 @@ async function buildUnits() {
         nm = ['_S:1', ...diff, ...(qP < powP ? [`_P:${qP}`] : []), ...(qM < powM ? [`_M:${qM}`] : []), ...resDiff].join(',');
       }
       row.push(nm);
+      (pas[t] ??= pr.passive);
       const key = JSON.stringify(row);
       if (!groups.has(key)) groups.set(key, { tiers: [], row });
       groups.get(key).tiers.push(t);
@@ -346,6 +363,10 @@ async function buildUnits() {
       notes[t] = why;
     }
     rows[u.id] = [...groups.values()].map(g => [g.tiers.join(' '), ...g.row]);
+    // passives in a file of their own, only the Equipment section loads it: tiers that share a text listed together
+    const pg = new Map();
+    for (const [t, fx] of Object.entries(pas)) { if (!pg.has(fx)) pg.set(fx, []); pg.get(fx).push(t); }
+    if ([...pg.keys()].some(Boolean)) passiveRows[u.id] = [...pg.entries()].map(([fx, ts]) => [ts.join(' '), fx]);
     // notes: one copy per distinct text, the tiers that share it listed together
     const nGroups = new Map();
     for (const [t, w] of Object.entries(notes)) { const k = JSON.stringify(w); if (!nGroups.has(k)) nGroups.set(k, { tiers: [], w }); nGroups.get(k).tiers.push(t); }
@@ -368,6 +389,7 @@ async function buildUnits() {
     est, // estimated Global release date of units with none recorded (for the date filter)
   };
   await writeJson(path.join(DATA, 'team-units.json'), out);
+  await writeJson(path.join(DATA, 'team-passives.json'), { about: 'Each form\'s own passives, read like item passives (tools/ffbe-team.mjs gearEffects), for the Team Builder\'s Equipment section: [tiers, effects].', rows: passiveRows });
   // a quick read of the spread, so a bad pattern shows up in the log
   const count = Object.fromEntries(FAMILIES.map(f => [f, [0, 0, 0, 0]]));
   for (const list of Object.values(rows)) { const top = list[list.length - 1][1]; FAMILIES.forEach((f, i) => count[f][+top[i]]++); }

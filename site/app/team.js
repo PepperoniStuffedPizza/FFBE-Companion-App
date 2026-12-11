@@ -13,7 +13,7 @@ import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped } from './offline.js';
-import { gearData, gearCards, fightOf } from './teamgear.js';
+import { gearData, gearCards, fightOf, passivesData } from './teamgear.js';
 
 const cfg = () => G.cfg.team;
 const fam = id => cfg().families.find(f => f.id === id) || { id, label: id, type: 'Support' };
@@ -1140,7 +1140,7 @@ export async function teamView() {
       : 'A suggested set of equipment and materia for each member, for the stats its job needs. Pick an event to aim it at a fight (elements, killers, resistances).');
     if (!ms.length) { put(gearEl, intro, toggle, h('p.dim', 'Add units to the party to see gear for them.')); return; }
     put(gearEl, intro, toggle, h('p.dim', 'Working out gear…'));
-    const items = await gearData();
+    const [items, P] = await Promise.all([gearData(), passivesData()]);
     if (run !== gearRun) return;
     if (!items) { put(gearEl, intro, h('p.dim', 'The gear data has not been built yet (tools/ffbe-team.mjs gear).')); return; }
     await new Promise(res => setTimeout(res, 0)); // let the rest of the page paint first
@@ -1153,7 +1153,7 @@ export async function teamView() {
       const k = `${m.id}~${m.tier}~${m.friend ? 'f' : ''}~${sig}`;
       if (!gearCache.has(k)) {
         if (gearCache.size > 60) gearCache.clear();
-        gearCache.set(k, gearCards([m], fight, items, cut)[0]);
+        gearCache.set(k, gearCards([m], fight, items, cut, P)[0]);
         put(gearEl, intro, toggle, cards, gearCache.get(k), h('p.dim', 'Working out gear…'));
         await new Promise(res => setTimeout(res, 0));
         if (run !== gearRun) return;
@@ -1162,7 +1162,7 @@ export async function teamView() {
     }
     put(gearEl, intro, toggle, cards,
       h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
-        'and it leaves out the unit\'s own passives, espers, enhancements and conditions other than the weapon held. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
+        'and it leaves out espers, gear enhancements and conditions other than the weapon held. The unit\'s own passives are counted first. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
   }
 
   /* ---------- assemble ---------- */
