@@ -13,6 +13,7 @@ import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped } from './offline.js';
+import { gearData, gearCards, fightOf } from './teamgear.js';
 
 const cfg = () => G.cfg.team;
 const fam = id => cfg().families.find(f => f.id === id) || { id, label: id, type: 'Support' };
@@ -318,6 +319,7 @@ export async function teamView() {
     fillFriend: pick('ff') !== '0',
     noRes: pick('nr') !== '0', // leave out units marked as reserves
     byDate: pick('od') !== '0', // with an event: only units out by its start date
+    gearDate: pick('gd') !== '0', // with an event: only equipment and materia out by its start date
     // the party leader (a slot, 0-4), whose leader skill the party gets; null = the first member with a leader skill
     lead: /^[0-9]$/.test(pick('ld') || '') ? +pick('ld') : null,
     // the event's missions to build for (indexes into its missions list)
@@ -346,7 +348,7 @@ export async function teamView() {
   let EV = null; // the chosen event's file
   const save = () => {
     const enc = m => (m ? `${m.id}~${m.tier}${m.pin ? '~1' : ''}` : '');
-    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0', ld: st.lead ?? '', ms: EV && st.ms.size ? [...st.ms].sort((a, b) => a - b).join('.') : '' };
+    const o = { u: st.slots.map(enc).join(','), fr: enc(st.friend), ev: st.ev || '', d: st.d ?? '', goal: st.goal, pool: st.pool, ff: st.fillFriend ? '' : '0', nr: st.noRes ? '' : '0', od: st.byDate ? '' : '0', ld: st.lead ?? '', gd: st.gearDate ? '' : '0', ms: EV && st.ms.size ? [...st.ms].sort((a, b) => a - b).join('.') : '' };
     const q = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null));
     history.replaceState(null, '', `#/team${q.toString() ? `?${q}` : ''}`);
     store.set(scoped('team.last'), o);
@@ -438,6 +440,7 @@ export async function teamView() {
   const weakEl = h('div');
   const whyEl = h('div');
   const leadEl = h('div');
+  const gearEl = h('div');
 
   async function loadEvent() {
     EV = st.ev ? await load(`data/team-events/${st.ev}.json`) : null;
@@ -459,6 +462,7 @@ export async function teamView() {
     drawWeak(needs, c, ms);
     drawWhy(needs, c, ms);
     drawLeader();
+    drawGear(c);
   }
 
   function drawStatus(needs, c, ms) {
@@ -1123,6 +1127,44 @@ export async function teamView() {
           boosts.length ? h('p.fine', 'Checked from the data: a game series by the unit\'s game, an element by the elements it deals (an estimate), and "Can\'t tell" for groups the data doesn\'t list (Clash of Wills, The Gathering, CW roles…). Auto-pick and the fit score don\'t count leader skills yet.') : null]);
   }
 
+  /* ---------- equipment and materia: a suggested set for each member (picking units never looks at gear) ---------- */
+  let gearRun = 0;
+  const gearCache = new Map();
+  async function drawGear(c) {
+    const run = ++gearRun, ms = party();
+    const r = evRow();
+    const cut = EV && st.gearDate && r?.start ? { date: String(r.start).slice(0, 10), jp: r.server === 'JP' } : null;
+    const toggle = EV ? h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.gearDate || null, onchange(e) { st.gearDate = e.target.checked; save(); drawGear(ctxNow(needsNow())); } }),
+      h('span', r?.start ? `Only gear out by the event (${fmt.date(r.start, true)}, ${r.server === 'JP' ? 'Japan: Global dates less a year' : 'Global'})` : 'Only gear out by the event')) : null;
+    const intro = why(EV ? 'A suggested set of equipment and materia for each member against this fight: weapons of the elements the bosses are weak to (never ones they resist), killers for their races, resistance to the elements and ailments they use, and the stats each unit\'s job needs. Picking units ignores gear.'
+      : 'A suggested set of equipment and materia for each member, for the stats its job needs. Pick an event to aim it at a fight (elements, killers, resistances).');
+    if (!ms.length) { put(gearEl, intro, toggle, h('p.dim', 'Add units to the party to see gear for them.')); return; }
+    put(gearEl, intro, toggle, h('p.dim', 'Working out gear…'));
+    const items = await gearData();
+    if (run !== gearRun) return;
+    if (!items) { put(gearEl, intro, h('p.dim', 'The gear data has not been built yet (tools/ffbe-team.mjs gear).')); return; }
+    await new Promise(res => setTimeout(res, 0)); // let the rest of the page paint first
+    if (run !== gearRun) return;
+    const fight = fightOf(EV ? bossesNow() : [], c);
+    // one unit at a time, so the page stays responsive; a unit's set is kept until the fight, its form or the date limit changes
+    const sig = `${EV?.key || st.goal}~${st.d}~${cut?.date || ''}`;
+    const cards = [];
+    for (const m of ms) {
+      const k = `${m.id}~${m.tier}~${m.friend ? 'f' : ''}~${sig}`;
+      if (!gearCache.has(k)) {
+        if (gearCache.size > 60) gearCache.clear();
+        gearCache.set(k, gearCards([m], fight, items, cut)[0]);
+        put(gearEl, intro, toggle, cards, gearCache.get(k), h('p.dim', 'Working out gear…'));
+        await new Promise(res => setTimeout(res, 0));
+        if (run !== gearRun) return;
+      }
+      cards.push(gearCache.get(k));
+    }
+    put(gearEl, intro, toggle, cards,
+      h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
+        'and it leaves out the unit\'s own passives, espers, enhancements and conditions other than the weapon held. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
+  }
+
   /* ---------- assemble ---------- */
   await loadEvent();
   if (EV) await evIndex();
@@ -1131,7 +1173,7 @@ export async function teamView() {
   return h('div.page.teampage',
     h('h1.page-title', 'Team Builder'),
     why('Five units plus a friend\'s. Add units yourself, or press Auto-pick to fill the party from your box. Pick an event to build for its bosses. Every level is read from the units\' own skills, so treat it as a guide.'),
-    jumpBar([['t-party', 'Party'], ['t-lead', 'Leader'], ['t-event', 'Event'], ['t-cover', 'Coverage'], ['t-dmg', 'Damage'], ['t-stats', 'Stats'], ['t-weak', 'Weak spots'], ['t-why', 'Why each one'], ['t-how', 'How it works']]),
+    jumpBar([['t-party', 'Party'], ['t-lead', 'Leader'], ['t-event', 'Event'], ['t-cover', 'Coverage'], ['t-dmg', 'Damage'], ['t-stats', 'Stats'], ['t-weak', 'Weak spots'], ['t-why', 'Why each one'], ['t-gear', 'Gear'], ['t-how', 'How it works']]),
     section('t-party', 'Your party', 'gold', status, motionEl, floorEl, ctlEl),
     section('t-lead', 'Leader skill', 'gold', leadEl),
     section('t-event', 'Build for an event', 'red', evEl),
@@ -1140,6 +1182,7 @@ export async function teamView() {
     section('t-stats', 'Party stats', 'steel', statEl),
     section('t-weak', 'Weak spots', 'red', weakEl),
     section('t-why', 'Why each one is in', 'green', whyEl),
+    section('t-gear', 'Equipment and abilities', 'cyan', gearEl),
     section('t-how', 'How it works', 'steel', h('ul.thow', methods),
       h('p.fine', 'Idea from BF Revive\'s Team builder (bfrevive.net), adapted to FFBE: words instead of scores for each job, what to bring for a boss, and the reason each unit is in.')));
 }

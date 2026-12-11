@@ -594,3 +594,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Exclude in the slot pop-up (takes the unit out of the party, with Undo) and a ✕ on each picker row; excluded names are kept on the device (`team.exclude`) and dropped in `narrow()`, so auto-pick, Another team, the friend slot, alternatives and recommendations all skip every version of the unit.
 - [x] Leave out lists excluded units: tap a chip to bring one back, or Bring all back (with Undo).
 - [x] `tools/ffbe-team-test.mjs --browser` checks it: 30 passed.
+
+## Phase 56: equipment and abilities v1.0.20 (2026-12-11)
+- [x] `ffbe-team.mjs gear` (also in `build`): `data/team-gear.json`, 4,767 Global items (974 materia); passives parsed by `gearEffects()`; gender and other unknown rules left out (158). Dates: first Global event, corrected down along the id series; items without one take the nearest dated item before them; trust rewards never before their unit (unit dates alone are not used: STMRs came later). A source flag marking a robe two-handed is ignored outside weapons.
+- [x] `teamgear.js`: role from the profile (physical, magic, hybrid, tank, healer, support), stat weights on a log scale, killers, weapon element vs boss resistance, element and status resistance vs boss attacks, evade, target chance, LB and MP. Coordinate ascent over 10 slots for a shield, a free left hand and two weapons (each dual-wield grant tried), one of each item name and ability step.
+- [x] Equipment and abilities section: a card per member with slot, item, why, two alternatives and release date; "Only gear out by the event" switch (`gd=0`); computed one unit at a time and cached per fight.
+- [x] Tests: 12 mock gear checks, 5 gear data checks, a page check (dates within the event with the switch on, newer with it off). 47 passed.

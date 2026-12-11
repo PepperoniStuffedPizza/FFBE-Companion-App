@@ -1166,6 +1166,14 @@ dialog.tpicker { width: min(640px, calc(100vw - 16px)); }
 .tp-ex { flex: none; width: var(--tap); height: var(--tap); border: 0; border-radius: 6px; background: none; color: var(--faint); font-size: 15px; cursor: pointer; }
 .tp-ex:hover, .tp-ex:focus-visible { color: var(--t-red); background: rgba(255,255,255,.05); }
 .texcl { margin-top: 6px; }
+.tgear { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: rgba(3, 6, 20, .3); }
+.tgear > summary { padding: 8px 10px; cursor: pointer; min-height: var(--tap); display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+.tg-role { color: var(--cyan); font-size: 13px; } .tg-sum { font-size: 13px; }
+.tg-tbl td, .tg-tbl th { vertical-align: top; text-align: left; }
+.tg-tbl .ilink { display: inline-flex; align-items: center; gap: 6px; }
+.tg-why { margin: 2px 0 0; font-size: 12.5px; color: var(--t-green); }
+.tg-alt { margin: 2px 0 0; font-size: 12px; }
+.tg-date { white-space: nowrap; font-size: 12px; }
 .texcl p { margin: 0 0 4px; }
 .talts { margin: 6px 0 10px; }
 .talts-l { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }

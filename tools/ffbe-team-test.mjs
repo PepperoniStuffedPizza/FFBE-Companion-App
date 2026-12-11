@@ -156,6 +156,102 @@ await test('No magic: auto-pick then prefers the fighter over the stronger mage'
   assert.equal(T.autoPick([null], null, [mage, plain], [], needs, c, false).team[0].name, 'Plain Knight');
 });
 
+/* ---------- 1b. the gear suggestions with mock items ---------- */
+console.log('   gear');
+const gsrc = (await fs.readFile(path.join(ROOT, 'site/app/teamgear.js'), 'utf8')).replace(/^import .*$/gm, '');
+const gtmp = path.join(path.dirname(tmp), 'gear.mjs');
+await fs.writeFile(gtmp, `const G = { cfg: ${JSON.stringify({ elements: game.elements, ailments: game.ailments })} };
+const load = async () => null, h = () => null, fmt = { num: String, date: String }, itemIcon = () => null;
+${gsrc}`);
+const Gr = await import(pathToFileURL(gtmp));
+let gid = 0;
+// a mock item: slot, type, stats [HP, MP, ATK, DEF, MAG, SPR], effects, elements, date, flags
+const gi = (name, slot, type, o = {}) => ({ key: `g${++gid}`, name, slot, type, icon: '', date: o.date || '2018-01-01', est: false, st: o.st || [0, 0, 0, 0, 0, 0],
+  els: o.els || [], fx: o.fx || {}, who: o.who ? new Set(o.who) : null, two: !!o.two, uniq: !!o.uniq, dw: !!o.dw, fam: name.replace(/\s*\++$/, '').toLowerCase() });
+const hitter = (o = {}) => { const m = mk(o.name || 'Swordsman', { powP: 80, lv: { pdps: 3 }, kit: ['equip|Sword', 'equip|Katana', 'equip|Light Shield', 'equip|Hat', 'equip|Light Armor', ...(o.kit || [])] }); m.p.stats = [5000, 200, 300, 150, 100, 150]; return m; };
+const fightW = (res, extra = {}) => Gr.fightOf([{ races: extra.races || [], res, abil: { n: 4, phys: 3, mag: 1, els: extra.els || {}, ails: extra.ails || [] } }], { res, races: extra.races || [] });
+const pick = (m, f, items) => Gr.optimize(m, f, items).set;
+
+await test('gear: a fire weapon beats a stronger ice one against a boss weak to fire and resisting ice', () => {
+  const f = fightW({ fire: -100, ice: 50 });
+  const set = pick(hitter(), f, [gi('Ice Brand', 'Weapon', 'Sword', { st: [0, 0, 160, 0, 0, 0], els: ['ice'] }), gi('Flametongue', 'Weapon', 'Sword', { st: [0, 0, 120, 0, 0, 0], els: ['fire'] })]);
+  assert.equal(set.R?.name, 'Flametongue');
+});
+await test('gear: a weapon of an element the boss is immune to loses to a weaker plain one', () => {
+  const f = fightW({ dark: 'null' }); f.res = { dark: 100 };
+  const set = pick(hitter(), f, [gi('Dark Blade', 'Weapon', 'Sword', { st: [0, 0, 200, 0, 0, 0], els: ['dark'] }), gi('Iron Sword', 'Weapon', 'Sword', { st: [0, 0, 90, 0, 0, 0] })]);
+  assert.equal(set.R?.name, 'Iron Sword');
+});
+await test('gear: killers for the boss race win materia slots, killers for other races do not', () => {
+  const f = fightW({}, { races: ['Humans'] });
+  const set = pick(hitter(), f, [gi('Man-Eater', 'Materia', 'Materia', { fx: { 'kP~Humans': 75 } }), gi('Dragon Killer', 'Materia', 'Materia', { fx: { 'kP~Dragons': 75 } }), gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] })]);
+  const mats = ['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean);
+  assert.ok(mats.includes('Man-Eater'), mats.join(', '));
+  assert.ok(!mats.includes('Dragon Killer'), 'chose a killer for the wrong race');
+});
+await test('gear: a tank takes resistance to the element the boss hits with', () => {
+  const tank = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat'] }); tank.p.stats = [6000, 200, 150, 300, 100, 250];
+  const f = fightW({}, { els: { fire: 3 } });
+  const set = pick(tank, f, [gi('Flame Ring', 'Accessory', 'Accessory', { fx: { 'r~fire': 50 } }), gi('Frost Ring', 'Accessory', 'Accessory', { fx: { 'r~ice': 50 } }), gi('Cap', 'Head', 'Hat')]);
+  assert.ok([set.A1?.name, set.A2?.name].includes('Flame Ring'));
+  assert.ok(![set.A1?.name, set.A2?.name].includes('Frost Ring'), 'took a resistance the fight does not need');
+});
+await test('gear: only items the unit can equip, and exclusive gear only on its own unit', () => {
+  const f = fightW({});
+  const items = [gi('Big Axe', 'Weapon', 'Axe', { st: [0, 0, 500, 0, 0, 0] }), gi('Someone Else\'s Sword', 'Weapon', 'Sword', { st: [0, 0, 400, 0, 0, 0], who: ['cecil'] }), gi('Own Sword', 'Weapon', 'Sword', { st: [0, 0, 150, 0, 0, 0], who: ['swordsman'] }), gi('Plain Sword', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] })];
+  assert.equal(pick(hitter(), f, items).R?.name, 'Own Sword');
+});
+await test('gear: a two-handed weapon leaves the left hand empty', () => {
+  const set = pick(hitter(), fightW({}), [gi('Masamune', 'Weapon', 'Katana', { st: [0, 0, 250, 0, 0, 0], two: true }), gi('Buckler', 'Shield', 'Light Shield', { st: [0, 0, 0, 20, 0, 0] })]);
+  assert.equal(set.R?.name, 'Masamune'); assert.equal(set.L, null);
+});
+await test('gear: two weapons only with Dual Wield (the trait, or an item that grants it)', () => {
+  const swords = [gi('Sword A', 'Weapon', 'Sword', { st: [0, 0, 150, 0, 0, 0] }), gi('Sword B', 'Weapon', 'Sword', { st: [0, 0, 140, 0, 0, 0] })];
+  const no = Gr.optimize(hitter(), fightW({}), swords);
+  assert.equal(no.dual, false, 'dual wields without the ability');
+  const viaTrait = Gr.optimize(hitter({ kit: ['trait|Dual Wield'] }), fightW({}), swords);
+  assert.equal(viaTrait.dual, true, 'trait not used');
+  const viaItem = Gr.optimize(hitter(), fightW({}), [...swords, gi('Dual Wield', 'Materia', 'Materia', { dw: true })]);
+  assert.equal(viaItem.dual, true, 'Dual Wield materia not used');
+  assert.ok(['M1', 'M2', 'M3', 'M4'].some(k => viaItem.set[k]?.name === 'Dual Wield'));
+});
+await test('gear: no materia slot is spent on Dual Wield when an accessory that grants it is worn', () => {
+  const items = [gi('Sword A', 'Weapon', 'Sword', { st: [0, 0, 150, 0, 0, 0] }), gi('Sword B', 'Weapon', 'Sword', { st: [0, 0, 140, 0, 0, 0] }),
+    gi('Dual Wield', 'Materia', 'Materia', { dw: true }), gi('Genji Glove', 'Accessory', 'Accessory', { st: [0, 0, 40, 0, 0, 0], fx: { pATK: 40 }, dw: true }),
+    ...[1, 2, 3, 4].map(i => gi(`Power ${i}`, 'Materia', 'Materia', { fx: { pATK: 20 } }))];
+  const r = Gr.optimize(hitter(), fightW({}), items);
+  const names = Object.values(r.set).filter(Boolean).map(x => x.name);
+  assert.ok(r.dual && names.includes('Genji Glove'), names.join(', '));
+  assert.ok(!names.includes('Dual Wield'), `wasted a slot: ${names.join(', ')}`);
+});
+await test('gear: doublehand materia wins with one weapon and no shield when it says "no shield"', () => {
+  const set = pick(hitter(), fightW({}), [gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 200, 0, 0, 0] }), gi('Buckler', 'Shield', 'Light Shield', { st: [0, 0, 5, 30, 0, 0] }),
+    gi('True Doublehand', 'Materia', 'Materia', { fx: { DATK: 100 } })]);
+  assert.ok(['M1', 'M2', 'M3', 'M4'].some(k => set[k]?.name === 'True Doublehand'));
+  assert.equal(set.L, null, 'kept the shield and lost the doublehand bonus');
+});
+await test('gear: a "with a katana" bonus counts once, even with two katanas, and pulls a katana into the hands', () => {
+  const m = hitter({ kit: ['trait|Dual Wield'] });
+  const items = [gi('Katana A', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Katana B', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Sword C', 'Weapon', 'Sword', { st: [0, 0, 110, 0, 0, 0] }),
+    gi('Bushido', 'Materia', 'Materia', { fx: { 't~Katana~ATK': 100 } })];
+  const r = Gr.optimize(m, fightW({}), items);
+  assert.ok([r.set.R?.type, r.set.L?.type].includes('Katana'), 'no katana held');
+  near(r.tot.ATK, 300 * 2 + r.set.R.st[2] + r.set.L.st[2], 'ATK = base x (1 + 100% once) + the two weapons');
+  near(r.tot.ATK, 810, 'the best pair is a katana and the stronger sword');
+});
+await test('gear: an ability and its + step are never both on one unit', () => {
+  const set = pick(hitter(), fightW({}), [gi('Power+', 'Materia', 'Materia', { fx: { pATK: 30 } }), gi('Power++', 'Materia', 'Materia', { fx: { pATK: 40 } })]);
+  const mats = ['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean);
+  assert.deepEqual(mats, ['Power++']);
+});
+await test('gear: the date limit (a Japan event compares Global dates a year earlier)', () => {
+  const x = gi('New Sword', 'Weapon', 'Sword', { date: '2019-05-01' });
+  assert.equal(Gr.gearOut(x, { date: '2019-04-30', jp: false }), false);
+  assert.equal(Gr.gearOut(x, { date: '2019-05-01', jp: false }), true);
+  assert.equal(Gr.gearOut(x, { date: '2018-06-01', jp: true }), true);
+  assert.equal(Gr.gearOut(x, null), true);
+});
+
 /* ---------- 2. the built data ---------- */
 console.log('2. Built data');
 const units = JSON.parse(await fs.readFile(path.join(DATA, 'units.json'), 'utf8'));
@@ -212,6 +308,31 @@ await test('units have their magic schools (the v1.0.16-1.0.17 data loss stays f
   const magic = new Set(tags.map((t, i) => (t.startsWith('magic|') ? i : -1)).filter(i => i >= 0));
   const n = Object.values(units.rows).filter(r => (r[ki] || []).some(i => magic.has(i))).length;
   assert.ok(magic.size >= 4 && n > 900, `${magic.size} magic tags, ${n} units with one`);
+});
+const gear = JSON.parse(await fs.readFile(path.join(DATA, 'team-gear.json'), 'utf8'));
+await test(`gear data: every item is dated on or after Global's launch (${Object.keys(gear.rows).length} items)`, () => {
+  const di = gear.fields.indexOf('date'), bad = Object.entries(gear.rows).filter(([, r]) => !r[di] || r[di] < '2016-06-29');
+  assert.equal(bad.length, 0, bad.slice(0, 5).map(([k, r]) => `${k} ${r[0]} ${r[di]}`).join('\n'));
+});
+await test('gear data: a trust reward is never dated before its unit came out', async () => {
+  const di = gear.fields.indexOf('date'), ri = units.fields.indexOf('released'), bad = [];
+  for (const [k, r] of Object.entries(gear.rows)) {
+    const it = JSON.parse(await fs.readFile(path.join(DATA, 'items', `${k}.json`), 'utf8'));
+    for (const t of it.get?.trust || []) { const rel = String(units.rows[t.uid]?.[ri] || ''); if (rel >= '2016-06-29' && r[di] < rel.slice(0, 10)) bad.push(`${r[0]} ${r[di]} < ${t.unit} ${rel}`); }
+  }
+  assert.equal(bad.length, 0, bad.slice(0, 5).join('\n'));
+});
+await test('gear data: exclusive gear names real units, slots and two-handed flags are sane', () => {
+  const F = k => gear.fields.indexOf(k), names = new Set(Object.values(units.rows).map(r => String(r[units.fields.indexOf('name')]).toLowerCase()));
+  const slots = new Set(['Weapon', 'Shield', 'Head', 'Body', 'Accessory', 'Materia']);
+  const bad = Object.entries(gear.rows).filter(([, r]) => !slots.has(r[F('slot')]) || (r[F('who')] && r[F('who')].split('|').some(n => !names.has(n))) || (r[F('flags')].includes('2') && r[F('slot')] !== 'Weapon'));
+  assert.equal(bad.length, 0, bad.slice(0, 5).map(([k, r]) => `${k} ${r[0]}`).join('\n'));
+});
+await test('gear data: effects read right on known items (Ribbon, Genji Glove, Engulfing Light++)', () => {
+  const F = k => gear.fields.indexOf(k), by = n => Object.values(gear.rows).find(r => r[0] === n);
+  assert.match(by('Ribbon')[F('fx')], /a~poison:100.*a~confuse:100/);
+  assert.match(by('Genji Glove')[F('fx')], /pATK:40/); assert.ok(by('Genji Glove')[F('flags')].includes('d'));
+  assert.match(by('Engulfing Light++')[F('fx')], /t~Rod~MAG:150/); assert.match(by('Engulfing Light++')[F('fx')], /dMAG:150/);
 });
 await test('no-magic profiles only ever lower a form (levels, power, resistances)', () => {
   const fi = tu.fields.indexOf('noMagic'), FAM = tu.families, bad = [];
@@ -315,6 +436,18 @@ if (process.argv.includes('--browser')) {
     await p.locator('.texcl .chip', { hasText: 'Bring all back' }).click(); await p.waitForTimeout(300);
     assert.equal(await p.locator('.texcl .chip').count(), 0);
     assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage['ffbe:team.exclude'] || '{}')), {});
+  });
+  await test('Equipment section: a set for every member, all out by the event with the date switch on, newer gear with it off', async () => {
+    await go('ev=the-ambitious-engineer-and-the-darkening-cloud&d=1'); await auto();
+    await p.waitForSelector('.tgear');
+    assert.equal(await p.locator('.tgear').count(), await p.locator('.tslot:not(.empty)').count());
+    const dates = async () => { for (const d of await p.locator('.tgear').all()) await d.evaluate(e => { e.open = true; }); return (await p.locator('.tg-date').allInnerTexts()).filter(Boolean).map(t => new Date(t.replace('~', '')).toISOString().slice(0, 10)); };
+    const on = await dates();
+    assert.ok(on.length > 20 && on.every(d => d <= '2017-07-14'), `latest ${on.sort().pop()}`);
+    await p.locator('#t-gear input[role=switch]').uncheck(); await p.waitForTimeout(1500);
+    const off = await dates();
+    assert.ok(off.some(d => d > '2017-07-14'), 'nothing newer with the limit off');
+    assert.match(p.url(), /gd=0/);
   });
   await test('no page errors', () => assert.deepEqual(errs, []));
   await b.close();

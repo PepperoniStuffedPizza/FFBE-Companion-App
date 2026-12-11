@@ -1,0 +1,257 @@
+// teamgear.js: the Team Builder's Equipment section. For each unit in the party, a suggested set of equipment and
+// materia (abilities) for the fight: weapons that hit the bosses' weak elements and never ones they resist, killers
+// against their races, resistance to the elements and ailments they use, and the stats the unit's job needs.
+// Picking units never looks at gear (team.js); this only suggests what to put on them.
+// Data: data/team-gear.json (tools/ffbe-team.mjs gear): Global equipment and materia with their stats and passives.
+// Not counted: the unit's own passives (its own doublehand, killers…), espers, enhancements, how many copies you own,
+// and conditions other than the weapon type held. A rough guide, like the rest of the builder.
+import { G, load, h, fmt } from './core.js';
+import { itemIcon } from './items.js';
+
+const STAT = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
+const ELS = () => G.cfg.elements;
+const elLabel = id => ELS().find(e => e.id === id)?.label || id;
+const ailLabel = id => G.cfg.ailments.find(a => a.id === id)?.label || (id[0].toUpperCase() + id.slice(1));
+
+/* ---------- data ---------- */
+let gearP;
+export const gearData = () => (gearP ??= load('data/team-gear.json').then(d => {
+  if (!d) return null;
+  const F = k => d.fields.indexOf(k);
+  const kv = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(x => { const i = x.lastIndexOf(':'); return [x.slice(0, i), +x.slice(i + 1)]; }));
+  return Object.entries(d.rows).map(([key, r]) => {
+    const flags = r[F('flags')] || '';
+    return { key, name: r[F('name')], type: r[F('type')], slot: r[F('slot')], icon: r[F('icon')], date: r[F('date')] || '', est: !!r[F('est')],
+      st: r[F('stats')], els: r[F('els')] ? r[F('els')].split(',') : [], fx: kv(r[F('fx')]), who: r[F('who')] ? new Set(r[F('who')].split('|')) : null,
+      two: flags.includes('2'), uniq: flags.includes('u'), dw: flags.includes('d'),
+      // "Engulfing Light+" and "Engulfing Light++" are one ability at two steps: never both on one unit
+      fam: r[F('name')].replace(/\s*\++$/, '').toLowerCase() };
+  });
+}));
+
+/* ---------- the fight, as gear sees it ---------- */
+// bosses: the current fight's bosses; c: the builder's context (res: element resistances, races, weak / resist sets)
+export function fightOf(bosses = [], c = {}) {
+  const els = {}, ails = new Set();
+  let n = 0, phys = 0, mag = 0;
+  for (const b of bosses) {
+    const a = b.abil || {};
+    n += a.n || 0; phys += (a.phys || 0) + (a.hyb || 0); mag += (a.mag || 0) + (a.hyb || 0);
+    for (const [e, k] of Object.entries(a.els || {})) els[e] = (els[e] || 0) + k;
+    for (const x of a.ails || []) ails.add(x);
+    if (a.death) ails.add('death');
+  }
+  const races = [...new Set([...bosses.flatMap(b => b.races || []), ...(c.races || [])])];
+  return { any: bosses.length > 0, races, els, n: Math.max(1, n), phys: phys + mag ? phys / (phys + mag) : 0.5, ails: [...ails],
+    res: c.res || null, weak: c.weak || new Set(), resist: c.resist || new Set() };
+}
+
+/* ---------- the unit's job, and the stats it wants ---------- */
+export function roleOf(m) {
+  const p = m.p, lv = p.lv;
+  const dps = Math.max(lv.pdps || 0, lv.mdps || 0), tank = Math.max(lv.ptank || 0, lv.mtank || 0);
+  if (dps >= 2 && m.pow >= 35 && dps >= Math.max(tank, lv.heal || 0)) {
+    if (p.powP && p.powM && Math.min(p.powP, p.powM) >= 0.8 * Math.max(p.powP, p.powM)) return 'hybrid';
+    return p.powP >= p.powM ? 'phys' : 'mag';
+  }
+  if (tank >= 2) return 'tank';
+  if ((lv.heal || 0) >= 2) return 'heal';
+  return 'support';
+}
+export const ROLE_WORDS = { phys: 'Physical damage', mag: 'Magic damage', hybrid: 'Physical and magic damage', tank: 'Tank', heal: 'Healer', support: 'Support' };
+// how much each stat counts (on a log scale: doubling ATK for a hitter is worth 2 × ln 2, as damage grows with ATK²)
+function weights(role, m, f) {
+  if (role === 'phys') return { ATK: 2, HP: 0.15, DEF: 0.08, SPR: 0.08 };
+  if (role === 'mag') return { MAG: 2, HP: 0.15, SPR: 0.1, DEF: 0.05 };
+  if (role === 'hybrid') return { ATK: 1.2, MAG: 1.2, HP: 0.15, DEF: 0.05, SPR: 0.05 };
+  if (role === 'tank') {
+    const pt = (m.p.lv.ptank || 0) >= (m.p.lv.mtank || 0);
+    return { HP: 0.8, DEF: 0.3 + (pt ? 0.6 : 0.2) + 0.4 * f.phys, SPR: 0.3 + (pt ? 0.2 : 0.6) + 0.4 * (1 - f.phys) };
+  }
+  if (role === 'heal') return { SPR: 1.2, MAG: 0.3, HP: 0.4, DEF: 0.15, MP: 0.05 };
+  return { HP: 0.6, DEF: 0.4, SPR: 0.6, MP: 0.05 };
+}
+
+/* ---------- scoring one set ---------- */
+// rest: sums over the set without the slot being tried; x: the item tried there; wpn: the weapons held with x in place
+const sumOf = items => {
+  const st = [0, 0, 0, 0, 0, 0], fx = {};
+  for (const x of items) { for (let i = 0; i < 6; i++) st[i] += x.st[i] || 0; for (const k in x.fx) fx[k] = (fx[k] || 0) + x.fx[k]; }
+  return { st, fx };
+};
+const elFactor = (e, f) => (f.res ? Math.min(2, Math.max(0.1, 1 - (f.res[e] || 0) / 100)) : f.weak.has(e) ? 1.25 : f.resist.has(e) ? 0.75 : 1);
+function evaluate(rest, x, wpn, shield, U) {
+  const { m, f, role, w } = U;
+  const fx = k => (rest.fx[k] || 0) + (x?.fx[k] || 0);
+  const single = wpn.length === 1, dual = wpn.length === 2;
+  const base = m.p.stats || [4000, 200, 200, 200, 200, 200];
+  const tot = {};
+  let v = 0;
+  for (let i = 0; i < 6; i++) {
+    const s = STAT[i];
+    if (!w[s]) continue;
+    let pct = fx(`p${s}`);
+    for (const t of new Set(wpn.map(wp => wp.type))) pct += fx(`t~${t}~${s}`); // once, even with two katanas
+    const dh = single ? Math.min(300, fx(`d${s}`) + (shield ? 0 : fx(`D${s}`))) : 0;
+    const dw = dual ? Math.min(100, fx(`w${s}`)) : 0;
+    const eq = rest.st[i] + (x?.st[i] || 0);
+    tot[s] = base[i] * (1 + Math.min(400, pct) / 100) + eq * (1 + (dh + dw) / 100) + fx(`f${s}`);
+    v += w[s] * Math.log(Math.max(1, tot[s]));
+  }
+  const hits = role === 'phys' || role === 'mag' || role === 'hybrid';
+  if (hits && f.races.length) {
+    const k = kind => f.races.reduce((a, r) => a + Math.min(300, fx(`k${kind}~${r}`)), 0) / f.races.length;
+    v += role === 'hybrid' ? 0.5 * (Math.log(1 + k('P') / 100) + Math.log(1 + k('M') / 100)) : Math.log(1 + k(role === 'phys' ? 'P' : 'M') / 100);
+  }
+  // a weapon's element joins every physical hit (several elements share out the boss's resistances)
+  if (role === 'phys' || role === 'hybrid') {
+    const els = [...new Set(wpn.flatMap(wp => wp.els))];
+    if (els.length) v += (role === 'hybrid' ? 0.6 : 1) * 2 * Math.log(els.reduce((a, e) => a + elFactor(e, f), 0) / els.length);
+  }
+  for (const [e, k] of Object.entries(f.els)) v += (role === 'tank' ? 0.6 : 0.4) * (k / f.n) * Math.min(100, fx(`r~${e}`)) / 100;
+  for (const a of f.ails) v += 0.06 * Math.min(100, fx(`a~${a}`)) / 100;
+  v += Math.min(100, fx('evP')) / 100 * f.phys * (role === 'tank' ? 0.6 : 0.2) + Math.min(100, fx('evM')) / 100 * (1 - f.phys) * (role === 'tank' ? 0.4 : 0.15);
+  const tgt = fx('tgt');
+  v += role === 'tank' ? 0.002 * tgt : tgt > 0 ? -0.001 * tgt : -0.0005 * tgt;
+  v += (role === 'support' ? 2 : 1) * (0.0004 * fx('lbf') + 0.001 * fx('lbt')) + 0.001 * Math.min(30, fx('mpr'));
+  return { v, tot };
+}
+
+/* ---------- the set: right hand, left hand, head, body, two accessories, four materia ---------- */
+export const SLOTS = [['R', 'Right hand'], ['L', 'Left hand'], ['Head', 'Head'], ['Body', 'Body'], ['A1', 'Accessory'], ['A2', 'Accessory'], ['M1', 'Materia'], ['M2', 'Materia'], ['M3', 'Materia'], ['M4', 'Materia']];
+// items: every item allowed (date filter already applied); returns { set, alts, tot, v, role, dual }
+export function optimize(m, f, items) {
+  const can = new Set((m.u.kit || []).filter(k => k.startsWith('equip|')).map(k => k.slice(6)));
+  const mine = items.filter(x => !x.who || x.who.has(m.key));
+  const ofSlot = { weapon: mine.filter(x => x.slot === 'Weapon' && can.has(x.type)), shield: mine.filter(x => x.slot === 'Shield' && can.has(x.type)),
+    Head: mine.filter(x => x.slot === 'Head' && can.has(x.type)), Body: mine.filter(x => x.slot === 'Body' && can.has(x.type)),
+    acc: mine.filter(x => x.slot === 'Accessory'), mat: mine.filter(x => x.slot === 'Materia') };
+  const role = roleOf(m), U = { m, f, role, w: weights(role, m, f) };
+  const innateDW = (m.u.kit || []).includes('trait|Dual Wield');
+  // mode: 'shield' (a shield or nothing in the left hand), 'free' (left hand kept empty: doublehand), 'dual' (two weapons)
+  // grant: the item that lets a unit without the trait hold two weapons (kept in its slot for that try)
+  const run = (mode, grant = null) => {
+    const dualMode = mode === 'dual';
+    const set = Object.fromEntries(SLOTS.map(([k]) => [k, null]));
+    // dual wielding without the trait needs an item that grants it: keep the best one in place (tried below)
+    const lockDW = dualMode && !innateDW;
+    if (lockDW) { if (!grant) return null; set[grant.slot === 'Materia' ? 'M4' : 'A2'] = grant; }
+    const locked = lockDW ? (set.M4 ? 'M4' : 'A2') : null;
+    const candFor = k => (k === 'R' ? ofSlot.weapon.filter(x => !dualMode || !x.two) : k === 'L' ? (dualMode ? ofSlot.weapon.filter(x => !x.two) : ofSlot.shield)
+      : k === 'Head' || k === 'Body' ? ofSlot[k] : k[0] === 'A' ? ofSlot.acc : ofSlot.mat);
+    const alts = {};
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      for (const [k] of SLOTS) {
+        if (k === locked) continue;
+        if (k === 'L' && (mode === 'free' || (!dualMode && set.R?.two))) { set.L = null; continue; }
+        const others = SLOTS.map(([j]) => j).filter(j => j !== k).map(j => set[j]).filter(Boolean);
+        const rest = sumOf(others);
+        // one of each item (by name: the game has several items of one name) and of each ability step; two of one weapon is fine
+        const usedKey = new Set(others.map(x => x.key)), usedFam = new Set(others.filter(x => x.slot !== 'Weapon').map(x => x.fam));
+        const holding = x => {
+          const r = k === 'R' ? x : set.R, l = k === 'L' ? x : set.L;
+          return { wpn: [r, l].filter(y => y && y.slot === 'Weapon'), shield: !!(l && l.slot === 'Shield') };
+        };
+        const scored = [];
+        const none = holding(null);
+        // an item goes in only when it helps: an empty slot (a free left hand for doublehand) is the bar to beat
+        let best = { x: null, v: evaluate(rest, null, none.wpn, none.shield, U).v };
+        for (const x of candFor(k)) {
+          if (usedKey.has(x.key) || (x.slot !== 'Weapon' && usedFam.has(x.fam))) continue;
+          if (k === 'R' && x.two && set.L) { /* a two-handed weapon empties the left hand */ }
+          const hd = holding(x);
+          const restR = k === 'R' && x.two && set.L ? sumOf(others.filter(y => y !== set.L)) : rest;
+          const v = evaluate(restR, x, x.two && k === 'R' ? [x] : hd.wpn, x.two && k === 'R' ? false : hd.shield, U).v;
+          scored.push([x, v]);
+          if (v > best.v + 1e-9) best = { x, v };
+        }
+        if (set[k] !== best.x) {
+          set[k] = best.x; changed = true;
+          if (k === 'R' && best.x?.two) set.L = null;
+        }
+        const seen = new Set([set[k]?.name]);
+        alts[k] = scored.sort((a, b) => b[1] - a[1]).filter(([x]) => !seen.has(x.name) && seen.add(x.name)).slice(0, 2).map(([x, v]) => ({ x, d: v - best.v }));
+      }
+      if (!changed) break;
+    }
+    const all = SLOTS.map(([k]) => set[k]).filter(Boolean);
+    const wpn = [set.R, set.L].filter(y => y && y.slot === 'Weapon');
+    const r = evaluate(sumOf(all), null, wpn, !!(set.L && set.L.slot === 'Shield'), U);
+    return { set, alts, ...r, role, dual: wpn.length === 2, locked };
+  };
+  // coordinate ascent can stick (a shield in place makes a "no shield" doublehand worthless): try each way to hold weapons
+  // without the trait, each way to get dual wield is its own try: a plain Dual Wield materia, or an accessory that also has
+  // stats of its own (Genji Glove), so the set never spends a materia slot on dual wield when an accessory already gives it
+  const dualOk = ofSlot.weapon.some(x => !x.two);
+  const grants = innateDW ? [null] : [...mine.filter(x => x.dw && x.slot === 'Materia').sort((a, b) => Object.keys(a.fx).length - Object.keys(b.fx).length).slice(0, 1),
+    ...mine.filter(x => x.dw && x.slot === 'Accessory').map(x => [x, evaluate(sumOf([x]), null, [], false, U).v]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([x]) => x)];
+  const tries = [run('shield'), run('free'), ...(dualOk ? grants.map(g => run('dual', g)) : [])].filter(Boolean);
+  return tries.reduce((a, b) => (b.v > a.v + 1e-6 ? b : a));
+}
+
+/* ---------- what an item brings, in words ---------- */
+export function reasons(x, U, f, wpn) {
+  const out = [];
+  const w = U.w;
+  STAT.forEach((s, i) => { if (x.st[i] && w[s]) out.push(`${x.st[i] > 0 ? '+' : ''}${x.st[i]} ${s}`); });
+  for (const s of STAT) {
+    if (!w[s]) continue;
+    if (x.fx[`p${s}`]) out.push(`+${x.fx[`p${s}`]}% ${s}`);
+    if (x.fx[`f${s}`]) out.push(`+${x.fx[`f${s}`]} ${s}`);
+    if (x.fx[`d${s}`] || x.fx[`D${s}`]) out.push(`+${(x.fx[`d${s}`] || 0) + (x.fx[`D${s}`] || 0)}% equipment ${s} with one weapon`);
+    if (x.fx[`w${s}`]) out.push(`+${x.fx[`w${s}`]}% equipment ${s} with two weapons`);
+    for (const t of new Set(wpn.map(wp => wp.type))) if (x.fx[`t~${t}~${s}`]) out.push(`+${x.fx[`t~${t}~${s}`]}% ${s} with a ${t.toLowerCase()}`);
+  }
+  const hits = U.role !== 'tank' && U.role !== 'heal' && U.role !== 'support';
+  if (hits) for (const r of f.races) {
+    const kp = x.fx[`kP~${r}`] || 0, km = x.fx[`kM~${r}`] || 0, k = U.role === 'mag' ? km : U.role === 'phys' ? kp : Math.max(kp, km);
+    if (k) out.push(`+${k}% vs ${r}`);
+  }
+  if (x.slot === 'Weapon' && x.els.length) {
+    for (const e of x.els) {
+      const r = f.res ? f.res[e] || 0 : f.weak.has(e) ? -50 : f.resist.has(e) ? 50 : 0;
+      out.push(r < 0 ? `${elLabel(e)}: the boss takes ${-Math.round(r)}% more` : r > 0 ? `${elLabel(e)}: resisted ${Math.round(r)}%` : `${elLabel(e)} element`);
+    }
+  }
+  for (const e of Object.keys(f.els)) if (x.fx[`r~${e}`]) out.push(`${elLabel(e)} resistance ${x.fx[`r~${e}`]}%`);
+  for (const a of f.ails) if (x.fx[`a~${a}`]) out.push(`${ailLabel(a)} resistance ${x.fx[`a~${a}`]}%`);
+  if (x.fx.evP) out.push(`${x.fx.evP}% physical evade`);
+  if (x.fx.evM) out.push(`${x.fx.evM}% magic evade`);
+  if (x.fx.tgt) out.push(x.fx.tgt > 0 ? `Draws attacks (+${x.fx.tgt}%)` : `Avoids attacks (${x.fx.tgt}%)`);
+  if (x.dw) out.push('Lets it hold two weapons');
+  if (x.fx.lbf) out.push(`+${x.fx.lbf}% LB fill`);
+  if (x.fx.lbt) out.push(`+${x.fx.lbt} LB per turn`);
+  if (x.fx.mpr) out.push(`${x.fx.mpr}% MP per turn`);
+  return out.slice(0, 5);
+}
+
+/* ---------- the section ---------- */
+// party: the members; fight: fightOf(); cut: { date, jp } or null (the date limit); then draws each unit's set
+// out by the cutoff? Item dates are Global dates: a Japan event compares them a year earlier (Japan ran about a year ahead)
+export const gearOut = (x, cut) => !cut || !x.date || (cut.jp ? `${+x.date.slice(0, 4) - 1}${x.date.slice(4)}` : x.date) <= cut.date;
+export function gearCards(party, fight, items, cut) {
+  const pool = items.filter(x => gearOut(x, cut));
+  return party.map(m => {
+    const r = optimize(m, fight, pool);
+    const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight) };
+    const wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon');
+    const main = r.role === 'mag' ? 'MAG' : r.role === 'phys' ? 'ATK' : r.role === 'hybrid' ? 'ATK' : r.role === 'heal' ? 'SPR' : 'HP';
+    const kill = fight.races.length && (r.role === 'phys' || r.role === 'mag' || r.role === 'hybrid')
+      ? Math.round(fight.races.reduce((a, rc) => a + Math.min(300, SLOTS.reduce((s, [k]) => s + (r.set[k]?.fx[`k${r.role === 'mag' ? 'M' : 'P'}~${rc}`] || 0), 0)), 0) / fight.races.length) : 0;
+    const res = Object.keys(fight.els).map(e => [e, Math.min(100, SLOTS.reduce((s, [k]) => s + (r.set[k]?.fx[`r~${e}`] || 0), 0))]).filter(([, v]) => v > 0);
+    const row = ([k, label]) => {
+      const x = r.set[k];
+      return h('tr', h('th', { scope: 'row' }, label, k === r.locked ? h('span.dim.small', ' (for dual wield)') : null),
+        h('td', x ? h('a.ilink', { href: `#/item/${x.key}` }, itemIcon({ icon: x.icon, category: x.slot }, 28), h('span', x.name)) : h('span.dim', k === 'L' && wpn.length === 1 && !r.dual ? 'Empty (one weapon)' : 'Nothing better'),
+          x ? h('p.tg-why', reasons(x, U, fight, wpn).join(' · ') || h('span.dim', 'Small all-round gain')) : null,
+          r.alts[k]?.length ? h('p.tg-alt.dim', 'Also good: ', r.alts[k].map(a => a.x.name).join(', ')) : null),
+        h('td.tg-date.dim', x?.date ? `${x.est ? '~' : ''}${fmt.date(x.date, true)}` : ''));
+    };
+    return h('details.tgear', h('summary', h('b', m.name), m.friend ? h('span.dim', ' (friend)') : null, h('span.tg-role', ` · ${ROLE_WORDS[r.role]}`),
+      h('span.tg-sum.dim', ` · ${main} ${fmt.num(Math.round(r.tot[main] || 0))}${kill ? ` · +${kill}% vs ${fight.races.join(', ')}` : ''}${res.length ? ` · ${res.map(([e, v]) => `${elLabel(e)} ${v}%`).join(', ')}` : ''}${r.dual ? ' · two weapons' : ''}`)),
+      h('div.tbl-wrap', h('table.tbl.tg-tbl', h('caption.sr', `Suggested gear for ${m.name}`),
+        h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
+        h('tbody', SLOTS.map(row)))));
+  });
+}

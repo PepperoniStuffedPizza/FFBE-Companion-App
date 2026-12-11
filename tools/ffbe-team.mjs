@@ -6,6 +6,7 @@
 //                                    data/team-events.json   events with boss data (index)
 //                                    data/team-events/<key>.json  bosses, their attacks, the needs worked out from them, bonus units
 //                                    data/battles/<key>.json  each event's battles, missions and rewards, strategy, clear teams
+//   node tools/ffbe-team.mjs gear    data/team-gear.json     Global equipment and materia for the Equipment section (also part of build)
 //   node tools/ffbe-team.mjs wiki    fetches today's event pages from the FFBE Wiki (tools/cache/wiki/team-events-wiki.json);
 //                                    then "events" (or "build") reads them in place of the older build cache
 //
@@ -1174,11 +1175,142 @@ async function buildTags() {
   log(`tags: ${count.skills} units with Solid jobs from skills, ${count.light} with Light jobs only, ${count.stats} from stats, ${count.wikiOnly} wiki only, ${noTag} still without a role`);
 }
 
+/* =========================================================
+   gear: data/team-gear.json, Global equipment and materia read for the Team Builder's Equipment section
+   ========================================================= */
+// One row per item: name, type, slot (Weapon / Shield / Head / Body / Accessory / Materia), icon, release date (and whether it is
+// estimated), base stats [HP, MP, ATK, DEF, MAG, SPR], weapon elements, effects (a key:value string, below), the units that may
+// equip it (exclusive gear: name keys) and flags (2 = two-handed, u = unique materia, d = lets the unit dual wield).
+// Effect keys, read from the item's passive lines (actives it grants, "for one turn" buffs and conditions the app can't check
+// are left out):
+//   pHP..pSPR: +% stats · fATK..: flat stats from passives · dATK/dMAG/dDEF/dSPR: equipment stats when single wielding (TDH; DATK.. when it also asks for no shield)
+//   wATK/wMAG: when dual wielding · t~Sword~ATK: +% ATK with a sword · kP~Humans / kM~Humans: physical / magic killers
+//   r~fire: element resistance · a~poison: status resistance · evP / evM: evade · lbf: LB fill rate % · lbt: LB per turn
+//   lbd: LB damage % · mpr: MP per turn % · tgt: chance of being targeted (+ draws attacks, − avoids them)
+// Release dates: an item's first Global event (as a reward, shop item or mission), or the release of the unit it is the trust
+// reward of; items with neither take the earliest dated item after them in the same id series (ids run roughly in release order).
+const GEAR_STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
+const GEAR_RACES = ['Aquatics', 'Avians', 'Beasts', 'Demons', 'Dragons', 'Fairies', 'Humans', 'Insects', 'Machinas', 'Plants', 'Reapers', 'Stones', 'Spirits'];
+const WEAPON_WORD = { dagger: 'Short Sword', 'short sword': 'Short Sword', sword: 'Sword', 'great sword': 'Great Sword', katana: 'Katana', staff: 'Staff', rod: 'Rod',
+  bow: 'Bow', axe: 'Axe', hammer: 'Hammer', spear: 'Spear', 'harp': 'Instrument', instrument: 'Instrument', whip: 'Whip', 'throwing weapon': 'Throwing Weapon',
+  gun: 'Gun', mace: 'Mace', 'fist weapon': 'Fist Weapon', fist: 'Fist Weapon' };
+const SLOT = { Weapon: 'Weapon', Shield: 'Shield', Headgear: 'Head', Chest: 'Body', Accessory: 'Accessory' };
+const gearStatList = t => t.replace(/\band\b/g, ',').split(',').map(x => x.trim().toUpperCase()).filter(x => GEAR_STATS.includes(x));
+function gearEffects(lines) {
+  const fx = {};
+  const add = (k, v) => { fx[k] = (fx[k] || 0) + v; };
+  for (const raw of lines) {
+    const e = raw.trim();
+    if (/for (one|\d+) turns?|to all allies|to one ally|at the start|when (hp|hit|attacked)|enemies|on brave-shift/i.test(e)) continue;
+    let m;
+    if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with a single weapon/))) { for (const st of gearStatList(m[1])) add(`${/no shield/.test(e) ? 'D' : 'd'}${st}`, +m[2]); continue; }
+    if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with two weapons/))) { for (const st of gearStatList(m[1])) add(`w${st}`, +m[2]); continue; }
+    if ((m = e.match(/^Increase ([A-Z ,and]+?) by (\d+)% when equipped with an? ([a-z ]+?)$/))) {
+      const w = WEAPON_WORD[m[3].trim()];
+      if (w) for (const st of gearStatList(m[1])) add(`t~${w}~${st}`, +m[2]);
+      continue;
+    }
+    if ((m = e.match(/^Increase ([A-Z ,and]+?) by (\d+)%$/))) { for (const st of gearStatList(m[1])) add(`p${st}`, +m[2]); continue; }
+    if ((m = e.match(/^Increase ([A-Z ,and]+?) by (\d+)$/))) { for (const st of gearStatList(m[1])) add(`f${st}`, +m[2]); continue; }
+    if ((m = e.match(/^Increase (physical and magic|physical|magic) damage against (.+?) by (\d+)%$/))) {
+      const rs = m[2].replace(/\band\b/g, ',').split(',').map(x => x.trim()).filter(x => GEAR_RACES.includes(x));
+      for (const r of rs) { if (m[1] !== 'magic') add(`kP~${r}`, +m[3]); if (m[1] !== 'physical') add(`kM~${r}`, +m[3]); }
+      continue;
+    }
+    if ((m = e.match(/^Increase resistance to (.+?) by (\d+)%$/))) {
+      const what = m[1].toLowerCase();
+      if (what === 'all elements') { for (const el of ELEMENTS) add(`r~${el}`, +m[2]); continue; }
+      if (what === 'all status effects' || what === 'all status ailments') { for (const a of AILMENTS) add(`a~${a}`, +m[2]); continue; }
+      for (const x of what.replace(/\band\b/g, ',').split(',').map(y => y.trim())) { if (ELEMENTS.includes(x)) add(`r~${x}`, +m[2]); else if (AILMENTS.includes(x)) add(`a~${x}`, +m[2]); }
+      continue;
+    }
+    if ((m = e.match(/^Increase ([A-Za-z, ]+?) resistance by (\d+)%/))) {
+      for (const x of m[1].toLowerCase().replace(/\band\b/g, ',').split(',').map(y => y.trim())) if (AILMENTS.includes(x) || x === 'stop' || x === 'charm') add(`a~${x}`, +m[2]);
+      continue;
+    }
+    if ((m = e.match(/^(\d+)% chance of evading (physical|magic) attacks/))) { add(m[2] === 'physical' ? 'evP' : 'evM', +m[1]); continue; }
+    if ((m = e.match(/^Increase the limit burst gauge fill rate by (\d+)%/))) { add('lbf', +m[1]); continue; }
+    if ((m = e.match(/^Increase LB gauge by (\d+) per turn/))) { add('lbt', +m[1]); continue; }
+    if ((m = e.match(/^Increase LB damage by (\d+)%/))) { add('lbd', +m[1]); continue; }
+    if ((m = e.match(/^Recover MP \((\d+)%\) per turn/))) { add('mpr', +m[1]); continue; }
+    if ((m = e.match(/^(Increase|Reduce) chance of being targeted by (\d+)%/))) { add('tgt', (m[1] === 'Increase' ? 1 : -1) * +m[2]); continue; }
+  }
+  return fx;
+}
+async function buildGear() {
+  const items = await readJson(path.join(DATA, 'items.json')), uidx = await readJson(path.join(DATA, 'units.json'));
+  const at = k => items.fields.indexOf(k), uAt = k => uidx.fields.indexOf(k);
+  const released = id => String(uidx.rows[id]?.[uAt('released')] || '').slice(0, 10) || null;
+  const nameKey = id => String(uidx.rows[id]?.[uAt('name')] || '').toLowerCase() || null;
+  const out = [];
+  let skipped = 0;
+  for (const [key, r] of Object.entries(items.rows)) {
+    if (r[at('server')] !== 'GL' || (r[at('kind')] !== 'equip' && r[at('kind')] !== 'materia')) continue;
+    const d = await readJson(path.join(DATA, 'items', `${key}.json`)).catch(() => null);
+    if (!d) continue;
+    const eq = d.equip, req = eq?.requirements || d.materia?.requirements;
+    // gear only some units can wear: exclusive gear keeps its units (by name, so every version of the unit may wear it);
+    // gender and other rules the data can't check for a unit are left out
+    let who = '';
+    if (req) {
+      if (req[0] !== 'UNIT_ID') { skipped++; continue; }
+      who = [...new Set([req[1]].flat().map(id => nameKey(String(id))).filter(Boolean))].join('|');
+      if (!who) { skipped++; continue; }
+    }
+    const passives = (d.grants || []).filter(g => g.type === 'Passive').flatMap(g => g.effects || []);
+    const fx = gearEffects(passives);
+    const st = eq?.stats || {};
+    for (const [el, v] of Object.entries(st.element_resist || {})) if (ELEMENTS.includes(el.toLowerCase())) fx[`r~${el.toLowerCase()}`] = (fx[`r~${el.toLowerCase()}`] || 0) + v;
+    for (const [a0, v] of Object.entries(st.status_resist || {})) {
+      const a = a0.toLowerCase() === 'confusion' ? 'confuse' : a0.toLowerCase();
+      if (AILMENTS.includes(a) || a === 'death') fx[`a~${a}`] = (fx[`a~${a}`] || 0) + v;
+    }
+    const stats = GEAR_STATS.map(s => st[s] || 0);
+    const els = (st.element_inflict || []).map(e => String(e).toLowerCase()).filter(e => ELEMENTS.includes(e));
+    const dw = passives.some(e => /equip two one-handed weapons|dual wield/i.test(e));
+    if (!stats.some(Boolean) && !Object.keys(fx).length && !els.length && !dw) continue;
+    const GL0 = '2016-06-29'; // Global's launch: an earlier date is a Japan date or a slip
+    const evDate = (d.get?.events || []).filter(e => e.server === 'GL' && e.start).map(e => String(e.start).slice(0, 10)).filter(x => x >= GL0).sort()[0] || null;
+    const trDate = (d.get?.trust || []).map(t => released(String(t.uid))).filter(x => x && x >= GL0).sort()[0] || null;
+    out.push({ key, id: +d.id, kind: d.kind, name: d.name, type: d.type, slot: d.kind === 'materia' ? 'Materia' : SLOT[eq.slot] || eq.slot, icon: d.icon,
+      evDate, trDate, stats, els, fx, who, flags: `${eq?.twoHanded && eq.slot === 'Weapon' ? '2' : ''}${d.materia?.unique ? 'u' : ''}${dw ? 'd' : ''}` });
+  }
+  // dates: an item's first Global event, corrected down to the earliest event date later in its id series (a rerun can date an
+  // old item late). Items with no event take the corrected date of the nearest earlier dated item in the series (the next one
+  // when none is earlier). A trust reward is never dated before its unit came out, but its unit's date alone is not used:
+  // a unit's Super Trust Master reward often came years later, with its 7★ or Neo Vision form.
+  const series = g => (g.kind === 'materia' ? (g.id >= 1e9 ? 'M15' : 'M5') : g.id >= 1e9 ? 'E11' : `E${String(g.id).slice(0, 3)}`);
+  const bySeries = new Map();
+  for (const g of out) { const k = series(g); if (!bySeries.has(k)) bySeries.set(k, []); bySeries.get(k).push(g); }
+  let estN = 0;
+  for (const list of bySeries.values()) {
+    list.sort((a, b) => a.id - b.id);
+    let after = null;
+    for (let i = list.length - 1; i >= 0; i--) { const g = list[i]; if (g.evDate) { g.cor = after && after < g.evDate ? after : g.evDate; after = g.cor; } }
+    let before = null;
+    for (const g of list) { if (g.cor) before = g.cor; else g.near = before; }
+    after = null;
+    for (let i = list.length - 1; i >= 0; i--) { const g = list[i]; if (g.cor) after = g.cor; else if (!g.near) g.near = after; }
+    for (const g of list) {
+      const base = g.cor || g.near || null;
+      g.date = [base, g.trDate].filter(Boolean).sort().pop() || null;
+      g.est = g.evDate ? 0 : 1;
+      if (g.est) estN++;
+    }
+  }
+  const fields = ['name', 'type', 'slot', 'icon', 'date', 'est', 'stats', 'els', 'fx', 'who', 'flags'];
+  const rows = Object.fromEntries(out.map(g => [g.key, [g.name, g.type, g.slot, g.icon, g.date || '', g.est ? 1 : 0, g.stats, g.els.join(','),
+    Object.entries(g.fx).map(([k, v]) => `${k}:${v}`).join(','), g.who, g.flags]]));
+  await writeJson(path.join(DATA, 'team-gear.json'), { fields, built: new Date().toISOString().slice(0, 10), rows });
+  log(`gear: ${out.length} items (${out.filter(g => g.kind === 'materia').length} materia), ${estN} with an estimated date, ${skipped} left out (rules the app can't check)`);
+}
+
 const step = process.argv[2];
 if (step === 'art') await art();
-else if (step === 'build') { await buildUnits(); await buildTags(); await buildEvents(); }
+else if (step === 'build') { await buildUnits(); await buildTags(); await buildEvents(); await buildGear(); }
 else if (step === 'tags') await buildTags();
 else if (step === 'units') { await buildUnits(); await buildTags(); }
 else if (step === 'events') await buildEvents();
+else if (step === 'gear') await buildGear();
 else if (step === 'wiki') await wiki();
 else console.log('usage: node tools/ffbe-team.mjs art | build | units | events | wiki');

@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.20",
+    "date": "2026-12-11",
+    "changes": [
+      "Team Builder: new Equipment and abilities section. For each unit in the party it suggests a full set (both hands, head, body, two accessories and four materia) for the chosen fight: weapons of the elements the bosses are weak to and never ones they resist, killers for their races, resistance to the elements and ailments they use, and the stats the unit's job needs (ATK for physical hitters, MAG for mages, HP, DEF and SPR for tanks, SPR for healers). It weighs one weapon with doublehand against two weapons, keeps two-handed weapons, the unit's equipment types and exclusive gear (TMRs, STMRs) right, and lists two other good choices per slot.",
+      "Only gear out by the event: like the unit date filter, a switch limits the suggestions to equipment and materia released by the event's start date (dates marked ~ are estimated from the items around them).",
+      "Picking units still ignores equipment: auto-pick, the fit and the recommendations are unchanged. The suggestions don't know which items you own, and leave out the unit's own passives, espers and enhancements."
+    ]
+  },
+  {
     "version": "1.0.19",
     "date": "2026-12-11",
     "changes": [
