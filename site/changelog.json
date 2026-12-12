@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.25",
+    "date": "2026-12-12",
+    "changes": [
+      "Team Builder (Exvius Offline side): new Export to save in Equipment and abilities. Choose your save zip again and the party, with its gear, goes into a party slot you pick; you get a new save zip to import in Exvius Offline (Save transfer, Import save). Your save file itself is not changed.",
+      "Owned only by default: each unit gets the best of the items you own that no other unit wears. Switch on Add items I don't own to wear the gear the cards suggest: the missing copies are added to the save and listed before you save. Only items in Exvius Offline's own data are added, so the save still loads.",
+      "Units your save doesn't have, and the friend, are left out and named. Your login and device files are copied into the new zip unread, and the new save is checked against Exvius Offline's rules before it can be saved. Import it into a new save slot first and check the party there."
+    ]
+  },
+  {
     "version": "1.0.24",
     "date": "2026-12-12",
     "changes": [

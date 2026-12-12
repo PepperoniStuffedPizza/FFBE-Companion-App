@@ -624,7 +624,7 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Copy gear list button in Equipment and abilities: `gearList()` in teamgear.js counts each card's set (`card.gearSet`), equipment and materia apart, with the units wearing each; the friend's set is left out. Clipboard API, with a hidden textarea and execCommand as the fallback for WebViews.
 - [x] Test: pressing it copies a list whose counts add up to the cards' sets (friend left out). 56 passed.
 
-## Phase 61: export the party to an Exvius Offline save (2026-12-12)
+## Phase 61: export the party to an Exvius Offline save v1.0.25 (2026-12-12)
 - [x] Feasibility read from Exvius Offline's source (SaveTransferActivity, player_state, unit_equip): import checks only the manifest sizes and SHA-256 and campaign.json's main objects; a client file left out of an import is deleted from the slot; on load `state_coherence_issues` refuses the whole save for an equipment id missing from F_EQUIP_ITEM_MST; worn equipment counts as owned (equip_item_rows), materia only from inventory.items type 22.
 - [x] `tools/ffbe-eo-items.mjs build` -> `data/eo-items.json` (77 KB): 4,447 equipment and 1,832 materia ids from the newest pack holding each master (content-r49), read by HTTP range (central directories, then two entries, CRC-checked). Every one of the app's 4,767 gear items is on it.
 - [x] `games/ffbe/save.js`: `exportView`, `freeStock` (owned less worn outside the party and the party's Brave Shift forms), `writeParty` (worn copies into inventory.equipment first, added copies, slots 1-6 and materia at the copy's own slot count, deck with the Team Builder's leader), `checkState` (the import, load and ownership rules).
