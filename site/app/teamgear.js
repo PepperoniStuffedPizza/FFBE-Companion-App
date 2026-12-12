@@ -265,11 +265,34 @@ export function gearCards(party, fight, items, cut, P = {}) {
           r.alts[k]?.length ? h('p.tg-alt.dim', 'Also good: ', r.alts[k].map(a => a.x.name).join(', ')) : null),
         h('td.tg-date.dim', x?.date ? `${x.est ? '~' : ''}${fmt.date(x.date, true)}` : ''));
     };
-    return h('details.tgear', h('summary', h('b', m.name), m.friend ? h('span.dim', ' (friend)') : null, h('span.tg-role', ` · ${ROLE_WORDS[r.role]}`),
+    const card = h('details.tgear', h('summary', h('b', m.name), m.friend ? h('span.dim', ' (friend)') : null, h('span.tg-role', ` · ${ROLE_WORDS[r.role]}`),
       h('span.tg-sum.dim', ` · ${main} ${fmt.num(Math.round(r.tot[main] || 0))}${kill ? ` · +${kill}% vs ${fight.races.join(', ')}` : ''}${res.length ? ` · ${res.map(([e, v]) => `${elLabel(e)} ${v}%`).join(', ')}` : ''}${r.dual ? ' · two weapons' : ''}`)),
       h('p.tg-own.small', h('span.dim', 'Its own passives (counted first, so the gear adds to them up to the game\'s caps): '), own.length ? own.join(' · ') : 'none that change gear'),
       h('div.tbl-wrap', h('table.tbl.tg-tbl', h('caption.sr', `Suggested gear for ${m.name}`),
         h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
         h('tbody', SLOTS.map(row)))));
+    // what the card suggests, for the copy button (gearList)
+    card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean) };
+    return card;
   });
+}
+// the whole party's suggested gear as plain text: equipment and materia, each with how many are needed and by whom
+// (most needed first). A friend's unit brings its own gear, so it is left out of the counts.
+export function gearList(cards, title = '') {
+  const sets = cards.map(c => c.gearSet).filter(Boolean), mine = sets.filter(x => !x.friend);
+  const group = mat => {
+    const by = new Map();
+    for (const x of mine) for (const it of x.items) {
+      if ((it.slot === 'Materia') !== mat) continue;
+      const e = by.get(it.name) || { n: 0, who: [] };
+      e.n++; if (!e.who.includes(x.name)) e.who.push(x.name);
+      by.set(it.name, e);
+    }
+    return [...by].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).map(([k, e]) => `${e.n}x ${k} (${e.who.join(', ')})`);
+  };
+  const eq = group(false), ma = group(true);
+  return [title ? `Suggested gear: ${title}` : 'Suggested gear',
+    '', `Equipment (${eq.reduce((a, l) => a + parseInt(l), 0)})`, ...(eq.length ? eq : ['none']),
+    '', `Materia (${ma.reduce((a, l) => a + parseInt(l), 0)})`, ...(ma.length ? ma : ['none']),
+    ...(sets.length > mine.length ? ['', `Not counted: ${sets.filter(x => x.friend).map(x => x.name).join(', ')} (friend unit, brings its own gear)`] : [])].join('\n');
 }

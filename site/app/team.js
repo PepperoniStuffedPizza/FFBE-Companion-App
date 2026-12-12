@@ -13,7 +13,7 @@ import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped } from './offline.js';
-import { gearData, gearCards, fightOf, passivesData } from './teamgear.js';
+import { gearData, gearCards, gearList, fightOf, passivesData } from './teamgear.js';
 
 const cfg = () => G.cfg.team;
 const fam = id => cfg().families.find(f => f.id === id) || { id, label: id, type: 'Support' };
@@ -1138,6 +1138,14 @@ export async function teamView() {
   /* ---------- equipment and materia: a suggested set for each member (picking units never looks at gear) ---------- */
   let gearRun = 0;
   const gearCache = new Map();
+  // the clipboard, with the old way for WebViews and pages that refuse it
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+    const ta = h('textarea', { readonly: '', style: { position: 'fixed', top: '-1000px', opacity: '0' } });
+    ta.value = text; document.body.append(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {}
+    ta.remove(); return ok;
+  }
   async function drawGear(c) {
     const run = ++gearRun, ms = party();
     const r = evRow();
@@ -1168,7 +1176,12 @@ export async function teamView() {
       }
       cards.push(gearCache.get(k));
     }
-    put(gearEl, intro, toggle, cards,
+    const title = EV ? `${EV.title}${EV.groups.length > 1 ? ` (${EV.groups[st.d ?? EV.groups.length - 1]?.label})` : ''}` : goalOf() ? `${goalOf().label} team` : '';
+    const copyBtn = cards.some(x => x.gearSet && !x.gearSet.friend) ? h('button.btn.sm.tg-copy', { type: 'button', onclick: async () => {
+      const ok = await copyText(gearList(cards, title));
+      toast(ok ? 'Gear list copied: equipment and materia with how many of each' : 'Could not copy: your browser blocked it');
+    } }, 'Copy gear list') : null;
+    put(gearEl, intro, toggle, copyBtn, cards,
       h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
         'and it leaves out espers, gear enhancements and conditions other than the weapon held. The unit\'s own passives are counted first. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
   }

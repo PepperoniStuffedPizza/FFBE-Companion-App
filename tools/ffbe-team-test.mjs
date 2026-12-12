@@ -504,6 +504,20 @@ if (process.argv.includes('--browser')) {
     assert.match(p.url(), /gd=0/);
     assert.ok((await p.locator('.tg-own').count()) > 0 && (await p.locator('.tg-own').first().innerText()).includes('own passives'), 'own passives line missing');
   });
+  await test('Copy gear list: equipment and materia with counts that add up to what the cards suggest', async () => {
+    await p.locator('#t-gear input[role=switch]').check(); await p.waitForTimeout(1500);
+    await p.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = async t => { window.__copied = t; }; });
+    await p.locator('.tg-copy').click();
+    const txt = await p.evaluate(() => window.__copied);
+    assert.ok(txt && /^Suggested gear: /.test(txt) && txt.includes('\nEquipment (') && txt.includes('\nMateria ('), String(txt).slice(0, 200));
+    const n = re => +txt.match(re)[1];
+    const sum = part => txt.split(part)[1].split('\n\n')[0].split('\n').slice(1).reduce((a, l) => a + (parseInt(l) || 0), 0);
+    assert.equal(sum('\nEquipment ('), n(/Equipment \((\d+)\)/));
+    assert.equal(sum('\nMateria ('), n(/Materia \((\d+)\)/));
+    const own = await p.locator('.tgear').evaluateAll(els => els.filter(e => !e.gearSet.friend).reduce((a, e) => a + e.gearSet.items.length, 0));
+    assert.equal(n(/Equipment \((\d+)\)/) + n(/Materia \((\d+)\)/), own, 'counts match the cards (friend left out)');
+    await p.waitForSelector('.toast');
+  });
   await test('no page errors', () => assert.deepEqual(errs, []));
   await b.close();
 }

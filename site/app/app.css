@@ -1643,3 +1643,4 @@ dialog:focus { outline: none; }
 .evteam-u { display: flex; flex-wrap: wrap; gap: 4px; }
 .evtu img { display: block; width: 42px; height: 28px; object-fit: contain; image-rendering: pixelated; }
 .evtu.friend { outline: 1px dashed var(--gold); outline-offset: 1px; border-radius: 4px; }
+.tg-copy { margin: 6px 0; }
