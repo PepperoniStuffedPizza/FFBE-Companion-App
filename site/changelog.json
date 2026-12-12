@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.26",
+    "date": "2026-12-12",
+    "changes": [
+      "Export to save: a save exported from a slot with no settings file was refused with \"This zip is missing some of the client files\". Exvius Offline leaves that file out and marks it so in the save's manifest; the export now follows the manifest exactly, as Exvius Offline's import does."
+    ]
+  },
+  {
     "version": "1.0.25",
     "date": "2026-12-12",
     "changes": [

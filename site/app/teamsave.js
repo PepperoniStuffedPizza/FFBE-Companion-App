@@ -48,6 +48,17 @@ export function rawEntries(buf) {
   }
   return out;
 }
+// the client files must be exactly the ones the manifest lists: a file it lists with its size, none it marks null.
+// (A slot without a settings file exports "client/Cocos2dxPrefsFile.xml": null and leaves it out; Exvius Offline's
+// import wants the same, and deletes that file from the slot it imports into, as the original export would.)
+export function clientMatches(raw, manifest) {
+  const ent = manifest?.entries && typeof manifest.entries === 'object' ? manifest.entries : {};
+  for (const name of CLIENT) {
+    const x = raw.find(r => r.name === name), want = ent[name];
+    if (want == null ? x : !x || (Number.isInteger(want.length) && want.length !== x.usize))
+      throw new Error(`The client file ${name} doesn't match the save's manifest: export the save again in Exvius Offline.`);
+  }
+}
 const stored = (name, bytes) => ({ name, method: 0, crc: crc32(bytes), csize: bytes.length, usize: bytes.length, data: bytes });
 export function zipBytes(entries) {
   const enc = new TextEncoder(), parts = [], cen = [];
@@ -156,9 +167,9 @@ export async function openExport(ctx) {
       const files = await unzip(buf, ['campaign.json', 'manifest.json']);
       const A = await adapter();
       await A.parse(files, map, { sha256 }); // verifies the export's checksum and shape, as on import
-      if (raw.length !== CLIENT.length) throw new Error('This zip is missing some of the client files an export holds: export the save again in Exvius Offline.');
       const s = JSON.parse(new TextDecoder().decode(files.get('campaign.json')));
       const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')));
+      clientMatches(raw, manifest);
       status.textContent = `Save checked: ${manifest.profile_name || manifest.source_slot || 'your save'}${manifest.exported_at ? `, exported ${fmt.date(manifest.exported_at.slice(0, 10), true)}` : ''}.`;
       showPlan({ A, s, manifest, raw, file: f.name });
     } catch (e) { status.textContent = e.message || String(e); }

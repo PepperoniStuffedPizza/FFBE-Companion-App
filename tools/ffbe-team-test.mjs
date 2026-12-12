@@ -540,6 +540,15 @@ await test('save export: an edited campaign.json is refused by the reader; a zip
   const extra = X.zipBytes([deflated('manifest.json', Buffer.from('{}')), deflated('evil.txt', Buffer.from('x'))]);
   assert.throws(() => X.rawEntries(extra.buffer.slice(extra.byteOffset, extra.byteOffset + extra.byteLength)), /never does/);
 });
+await test('save export: client files follow the manifest (a file it marks null is absent, as real exports do; anything else is refused)', () => {
+  const raw = X.rawEntries(zip0.buffer.slice(zip0.byteOffset, zip0.byteOffset + zip0.byteLength));
+  const noPrefs = raw.filter(r => r.name !== 'client/Cocos2dxPrefsFile.xml'), manNull = { entries: { ...man0.entries, 'client/Cocos2dxPrefsFile.xml': null } };
+  X.clientMatches(raw, man0); X.clientMatches(noPrefs, manNull);
+  assert.throws(() => X.clientMatches(noPrefs, man0), /doesn't match/, 'listed but missing');
+  assert.throws(() => X.clientMatches(raw, manNull), /doesn't match/, 'marked null but present');
+  const short = raw.map(r => (r.name === 'client/auth.xml' ? { ...r, usize: r.usize + 1 } : r));
+  assert.throws(() => X.clientMatches(short, man0), /doesn't match/, 'wrong size');
+});
 await test('save export: checkState catches an unknown item, a sixth member and a worn copy nobody owns', () => {
   const s = structuredClone(A.next);
   s.roster[0].equipment['3'] = '999999999';
