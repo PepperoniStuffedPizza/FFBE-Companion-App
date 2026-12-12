@@ -404,6 +404,151 @@ await test('no-magic profiles only ever lower a form (levels, power, resistances
   assert.ok(withSpells > 1000, `${withSpells} forms with spells`);
 });
 
+/* ---------- 2b. the save export (teamsave.js, games/ffbe/save.js) on a made-up Exvius Offline save ---------- */
+console.log('   save export');
+const SV = await import(pathToFileURL(path.join(ROOT, 'site/games/ffbe/save.js')));
+const xsrc = (await fs.readFile(path.join(ROOT, 'site/app/teamsave.js'), 'utf8')).replace(/^import .*$/gm, '');
+const xtmp = path.join(path.dirname(tmp), 'teamsave.mjs');
+await fs.writeFile(xtmp, `import { optimize, passivesOf } from ${JSON.stringify(pathToFileURL(gtmp).href)};
+const load = async () => null, h = () => null, fmt = {}, toast = () => {}, adapter = async () => null, unzip = async () => null, sha256 = async () => '';
+const CRC_T = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = b => { let c = 0xffffffff; for (const x of b) c = CRC_T[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+${xsrc}`);
+const X = await import(pathToFileURL(xtmp));
+const crypto = await import('node:crypto'), zlib = await import('node:zlib');
+const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+const saveMap = JSON.parse(await fs.readFile(path.join(DATA, 'save-map.json'), 'utf8'));
+const eo = JSON.parse(await fs.readFile(path.join(DATA, 'eo-items.json'), 'utf8')), known = { equip: new Set(eo.equip), materia: new Set(eo.materia) };
+// the real gear list, the way gearData() reads it
+const gF = k => gear.fields.indexOf(k), gkv = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(x => { const i = x.lastIndexOf(':'); return [x.slice(0, i), +x.slice(i + 1)]; }));
+const allItems = Object.entries(gear.rows).map(([key, r]) => ({ key, name: r[gF('name')], type: r[gF('type')], slot: r[gF('slot')], st: r[gF('stats')], els: r[gF('els')] ? r[gF('els')].split(',') : [], fx: gkv(r[gF('fx')]),
+  who: r[gF('who')] ? new Set(r[gF('who')].split('|')) : null, two: (r[gF('flags')] || '').includes('2'), uniq: (r[gF('flags')] || '').includes('u'), dw: (r[gF('flags')] || '').includes('d'), fam: r[gF('name')].replace(/\s*\++$/, '').toLowerCase(), date: r[gF('date')] || '' }));
+const byKey = new Map(allItems.map(x => [x.key, x]));
+// real units as the Team Builder holds them
+const uF = k => units.fields.indexOf(k), lst = s => (s || '').split(',').filter(Boolean);
+const realMember = name => {
+  const [id, row] = Object.entries(units.rows).find(([, r]) => r[uF('name')] === name);
+  const r = tu.rows[id].at(-1), [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl] = r, lv = {};
+  tu.families.forEach((f, i) => (lv[f] = +levels[i] || 0));
+  const p = { tiers: tiers.split(' '), lv, powP, powM, els: lst(els), imp: T.kv(imp), imb: lst(imb), kil: T.kv(kil), own: lst(own), ails: lst(ails), stats, elsP: lst(elsP), elsM: lst(elsM), resEl: T.kv(resEl), nm: '', sp: false };
+  return { id, tier: p.tiers.at(-1), p, name, key: name.toLowerCase(), pow: Math.max(powP, powM), u: { name, kit: (row[uF('kit')] || []).map(i => units.kitTags[i]) } };
+};
+const PARTY = ['Determined Crimson Blade Rain', 'Light that Weaves Bonds Fina', 'Imperial Shield Wilhelm', 'A Shield to Protect Friends Daisy', 'Journey Seeker Bartz'].map(realMember);
+const formId = uid => Object.entries(saveMap.units).filter(([, [u]]) => u === uid).map(([f]) => f).sort().pop();
+let iidN = 1796188352325;
+const row = (m, slots = 4) => ({ instance_id: String(iidN++), master_id: formId(m.id), level: 120, exp: 0, total_exp: 0, lb_level: 40, equipment: {}, materia: Array(slots).fill('0') });
+const outsider = realMember('Folka');
+const roster = [row(PARTY[0]), row(PARTY[1]), row(PARTY[2], 3), row(PARTY[3]), row(outsider)];
+const ribbon = allItems.find(x => x.name === 'Ribbon').key.slice(1);
+roster[4].equipment = { 1: '0', 2: '0', 3: '0', 4: '0', 5: ribbon, 6: '0' };
+// a legacy copy: worn by a party unit but missing from inventory.equipment (it must survive the swap)
+const legacy = allItems.find(x => x.name === 'Bronze Knife').key.slice(1);
+roster[0].equipment = { 1: legacy, 2: '0', 3: '0', 4: '0', 5: '0', 6: '0' };
+let sd = 7; const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+const ownedItems = allItems.filter(() => rr() < 0.25);
+const invEq = ownedItems.filter(x => x.slot !== 'Materia' && x.key.slice(1) !== ribbon && x.key.slice(1) !== legacy).map(x => ({ item_id: +x.key.slice(1), count: 1 + Math.floor(rr() * 2) }));
+invEq.push({ item_id: +ribbon, count: 1 });
+const invM = ownedItems.filter(x => x.slot === 'Materia').map(x => ({ item_type: 22, item_id: +x.key.slice(1), count: 1 + Math.floor(rr() * 2) }));
+const save0 = { version: 2, meta: { client_build: 'test' }, identity: { handle_name: 'Rain' }, rank: { level: 250 }, currencies: { gil: 1, lapis_free: 0, lapis_paid: 0 },
+  inventory: { items: [{ item_type: 23, item_id: 180, count: 10 }, ...invM], carry_items: [], equipment: invEq },
+  party: { active_deck: 0, decks: Array.from({ length: 10 }, (_, i) => ({ id: i, name: `Party ${i + 1}`, members: i ? [] : [{ member_type: 1, disp_order: 0, instance_id: roster[4].instance_id }] })) },
+  progress: { cleared_missions: [], cleared_challenges: {} }, roster, counts: { unit: roster.length, storage: 0 }, beasts: [], beast_decks: {} };
+const CLIENTF = ['client/gamedata.xml', 'client/Cocos2dxPrefsFile.xml', 'client/auth.xml', 'client/LKCBK.dat'];
+const clientBytes = Object.fromEntries(CLIENTF.map((k, i) => [k, crypto.randomBytes(200 + 100 * i)]));
+// the original export, as Exvius Offline writes it (deflated entries)
+const deflated = (name, b) => { const d = zlib.deflateRawSync(b); return { name, method: 8, crc: X.zipBytes.length >= 0 ? (b => { let c = 0xffffffff; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; } return (c ^ 0xffffffff) >>> 0; })(b) : 0, csize: d.length, usize: b.length, data: new Uint8Array(d) }; };
+const campBytes0 = Buffer.from(JSON.stringify(save0));
+const man0 = { game: 'exvius.offline', format: 'exvius-save-1', source_slot: 'Main', profile_name: 'Main', exported_at: '2026-12-12T00:00:00+0000',
+  entries: Object.fromEntries([['campaign.json', campBytes0], ...CLIENTF.map(k => [k, clientBytes[k]])].map(([k, b]) => [k, { length: b.length, sha256: sha(b) }])) };
+const zip0 = X.zipBytes([deflated('manifest.json', Buffer.from(JSON.stringify(man0))), deflated('campaign.json', campBytes0), ...CLIENTF.map(k => deflated(k, clientBytes[k]))]);
+const unz = buf => { const out = new Map(), b = Buffer.from(buf); let e = b.length - 22; while (b.readUInt32LE(e) !== 0x06054b50) e--; let p = b.readUInt32LE(e + 16);
+  for (let i = 0; i < b.readUInt16LE(e + 10); i++) { const m = b.readUInt16LE(p + 10), cs = b.readUInt32LE(p + 20), nl = b.readUInt16LE(p + 28), xl = b.readUInt16LE(p + 30), cl = b.readUInt16LE(p + 32), lo = b.readUInt32LE(p + 42);
+    const name = b.subarray(p + 46, p + 46 + nl).toString(), ds = lo + 30 + b.readUInt16LE(lo + 26) + b.readUInt16LE(lo + 28), raw = b.subarray(ds, ds + cs);
+    out.set(name, m === 8 ? zlib.inflateRawSync(raw) : Buffer.from(raw)); p += 46 + nl + xl + cl; } return out; };
+// the export, end to end, with the page's own steps (openExport without the dialog)
+const evX = events.find(([f]) => f.startsWith('the-ambitious-engineer'))[1], gX = evX.groups.at(-1), cX = T.ctxOf(gX.needs, evX, gX.bosses);
+const fightX = Gr.fightOf(gX.bosses, cX), PX = JSON.parse(await fs.readFile(path.join(DATA, 'team-passives.json'), 'utf8')).rows;
+const runExport = (addMissing, partyIn = [...PARTY, { ...realMember('Folka'), friend: true }]) => {
+  const raw = X.rawEntries(zip0.buffer.slice(zip0.byteOffset, zip0.byteOffset + zip0.byteLength));
+  const view = SV.exportView(save0, saveMap), { members, skipped } = X.matchCopies(partyIn, view.copies);
+  const stock = SV.freeStock(save0, members.map(x => x.copy.iid));
+  const shown = new Map(partyIn.filter(m => !m.friend).map(m => [m.id, Gr.optimize(m, fightX, allItems, Gr.passivesOf(PX, m.id, m.tier)).set]));
+  const plan = X.planGear({ members, items: allItems, fight: fightX, P: PX, stock, known, addMissing, shown });
+  const next = SV.writeParty(save0, { deck: 3, lead: 1, members: plan.members.map(x => ({ iid: x.copy.iid, set: Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, v.key])) })), add: plan.add });
+  const camp = Buffer.from(JSON.stringify(next));
+  const man = { ...man0, entries: { ...man0.entries, 'campaign.json': { length: camp.length, sha256: sha(camp) } } };
+  const zip = X.zipBytes([deflated('manifest.json', Buffer.from(JSON.stringify(man))), deflated('campaign.json', camp), ...raw]);
+  return { plan, skipped, next, zip, files: unz(zip), issues: SV.checkState(next, save0, known), shown };
+};
+const own0 = () => { const m = new Map(); for (const e of save0.inventory.equipment) m.set(`e${e.item_id}`, e.count); for (const e of save0.inventory.items) if (e.item_type === 22) m.set(`m${e.item_id}`, e.count); return m; };
+const wornAll = s => { const m = new Map(); for (const r of s.roster) for (const id of [...Object.values(r.equipment), ...r.materia]) if (id !== '0') { const k = (byKey.get(`e${id}`) ? 'e' : 'm') + id; m.set(k, (m.get(k) || 0) + 1); } return m; };
+if (process.env.SAVE_ZIP) await fs.writeFile(process.env.SAVE_ZIP, zip0); // the made-up save, to try by hand
+const A = runExport(false), B = runExport(true);
+await test('save export: every equipment and materia id the app knows is in Exvius Offline\'s own data', () => {
+  const miss = allItems.filter(x => !(x.slot === 'Materia' ? known.materia : known.equip).has(x.key.slice(1)));
+  assert.ok(eo.equip.length > 4000 && eo.materia.length > 1500, `${eo.equip.length} / ${eo.materia.length}`);
+  assert.equal(miss.length, 0, miss.slice(0, 5).map(x => x.name).join(', '));
+});
+await test('save export: the zip passes Exvius Offline\'s import checks (only its six names, sizes and SHA-256 match the manifest)', () => {
+  for (const R of [A, B]) {
+    assert.deepEqual([...R.files.keys()].sort(), ['campaign.json', 'manifest.json', ...CLIENTF].sort());
+    const man = JSON.parse(R.files.get('manifest.json'));
+    assert.ok(man.game === 'exvius.offline' && man.format === 'exvius-save-1');
+    for (const k of ['campaign.json', ...CLIENTF]) assert.ok(R.files.get(k).length === man.entries[k].length && sha(R.files.get(k)) === man.entries[k].sha256, k);
+  }
+});
+await test('save export: the client files come back byte for byte (copied packed, never unpacked)', () => { for (const k of CLIENTF) assert.equal(sha(A.files.get(k)), sha(clientBytes[k]), k); });
+await test('save export: the app\'s own save reader verifies the new zip and shows the party in slot 4', async () => {
+  const acc = await SV.parse(new Map([['campaign.json', new Uint8Array(A.files.get('campaign.json'))], ['manifest.json', new Uint8Array(A.files.get('manifest.json'))]]), saveMap, { sha256: async b => sha(Buffer.from(b)) });
+  const p = acc.parties.find(x => x.name === 'Party 4');
+  assert.deepEqual(p.members.filter(Boolean).map(m => m.uid), PARTY.slice(0, 4).map(m => m.id));
+});
+await test('save export: Exvius Offline\'s save rules hold (slots 1-6, known ids, decks, leader, counts), owned only and adding', () => {
+  assert.deepEqual(A.issues, []); assert.deepEqual(B.issues, []);
+  const d = A.next.party.decks.find(x => x.id === 3);
+  assert.deepEqual(d.members.map(m => [m.disp_order, m.member_type]), [[0, 0], [1, 1], [2, 0], [3, 0]], 'leader is the second unit');
+});
+await test('save export: owned only never wears more copies than the save owns, and adds nothing', () => {
+  assert.deepEqual(A.plan.add, {});
+  const own = own0(); own.set(`e${legacy}`, 1);
+  const over = [...wornAll(A.next)].filter(([k, n]) => n > (own.get(k) || 0));
+  assert.equal(over.length, 0, over.map(([k, n]) => `${byKey.get(k)?.name} ${n}/${own.get(k) || 0}`).join('; '));
+  assert.deepEqual(A.next.inventory.items, [...save0.inventory.items], 'materia list unchanged');
+});
+await test('save export: the outsider keeps its only Ribbon; a copy worn only on a unit is kept in the item list when swapped off', () => {
+  assert.equal(A.next.roster[4].equipment['5'], ribbon);
+  for (const r of A.next.roster.slice(0, 4)) assert.ok(!Object.values(r.equipment).includes(ribbon));
+  assert.equal(A.next.inventory.equipment.find(e => String(e.item_id) === legacy)?.count, 1);
+});
+await test('save export: units not in the save and the friend are left out and named; a 3-slot copy gets 3 materia', () => {
+  assert.deepEqual(A.skipped.map(x => x.name), ['Journey Seeker Bartz', 'Folka']);
+  assert.equal(A.next.roster[2].materia.length, 3);
+  for (const r of A.next.roster.slice(0, 4)) assert.ok(r.equipment['1'] !== '0' && r.materia.some(x => x !== '0'), 'a unit got no weapon or materia');
+});
+await test('save export: adding wears the sets the cards show, adds exactly the missing copies, and only known ids', () => {
+  for (const x of B.plan.members) for (const [k, it] of Object.entries(B.shown.get(x.m.id))) if (it && (!k.startsWith('M') || ['M1', 'M2', 'M3', 'M4'].indexOf(k) < x.copy.slots)) assert.equal(x.set[k]?.key, it.key, `${x.m.name} ${k}`);
+  const own = own0(), need = wornAll(B.next);
+  for (const r of save0.roster.slice(4)) for (const id of Object.values(r.equipment)) if (id !== '0') need.set(`e${id}`, need.get(`e${id}`));
+  for (const [k, n] of Object.entries(B.plan.add)) { assert.ok((k[0] === 'e' ? known.equip : known.materia).has(k.slice(1)), k); assert.ok(n > 0); }
+  const after = new Map(); for (const e of B.next.inventory.equipment) after.set(`e${e.item_id}`, e.count); for (const e of B.next.inventory.items) if (e.item_type === 22) after.set(`m${e.item_id}`, e.count);
+  for (const [k, n] of Object.entries(B.plan.add)) assert.equal(after.get(k), (own.get(k) || (k === `e${legacy}` ? 1 : 0)) + n, `${byKey.get(k)?.name}`);
+  assert.ok(Object.keys(B.plan.add).length > 0, 'nothing was added (the test save owns too much)');
+});
+await test('save export: an edited campaign.json is refused by the reader; a zip with another file in it is refused', async () => {
+  const bad = Buffer.from(A.files.get('campaign.json')); bad[bad.length - 2] = 0x20;
+  await assert.rejects(SV.parse(new Map([['campaign.json', new Uint8Array(bad)], ['manifest.json', new Uint8Array(A.files.get('manifest.json'))]]), saveMap, { sha256: async b => sha(Buffer.from(b)) }));
+  const extra = X.zipBytes([deflated('manifest.json', Buffer.from('{}')), deflated('evil.txt', Buffer.from('x'))]);
+  assert.throws(() => X.rawEntries(extra.buffer.slice(extra.byteOffset, extra.byteOffset + extra.byteLength)), /never does/);
+});
+await test('save export: checkState catches an unknown item, a sixth member and a worn copy nobody owns', () => {
+  const s = structuredClone(A.next);
+  s.roster[0].equipment['3'] = '999999999';
+  s.party.decks[3].members.push(...Array.from({ length: 2 }, (_, i) => ({ member_type: 0, disp_order: 4 + i, instance_id: s.roster[4].instance_id })));
+  s.roster[1].materia[0] = [...known.materia].find(id => !s.inventory.items.some(e => String(e.item_id) === id));
+  const issues = SV.checkState(s, save0, known).join(' | ');
+  assert.match(issues, /999999999 is not in Exvius Offline's data/); assert.match(issues, /6 members/); assert.match(issues, /worn by 1, owned 0/);
+});
+
 /* ---------- 3. the page ---------- */
 if (process.argv.includes('--browser')) {
   console.log('3. The page (http://localhost:8765)');
@@ -517,6 +662,41 @@ if (process.argv.includes('--browser')) {
     const own = await p.locator('.tgear').evaluateAll(els => els.filter(e => !e.gearSet.friend).reduce((a, e) => a + e.gearSet.items.length, 0));
     assert.equal(n(/Equipment \((\d+)\)/) + n(/Materia \((\d+)\)/), own, 'counts match the cards (friend left out)');
     await p.waitForSelector('.toast');
+  });
+  await test('Export to save (Exvius Offline side): import a save, export the party, the zip carries it (owned only, then adding)', async () => {
+    const zpath = path.join(path.dirname(tmp), 'Main-2026-12-12.zip');
+    await fs.writeFile(zpath, zip0);
+    await p.evaluate(() => { localStorage['ffbe:source'] = '"offline"'; });
+    await p.goto('http://localhost:8765/#/account?tab=save'); await p.reload();
+    await p.locator('input[type=file]:not([webkitdirectory])').first().setInputFiles(zpath);
+    await p.waitForFunction(() => !!localStorage['ffbe:offline.account'], null, { timeout: 30000 });
+    await p.goto('http://localhost:8765/#/team?pool=box&od=0&u=,,,,&fr=&ev=the-ambitious-engineer-and-the-darkening-cloud'); await p.reload();
+    await p.waitForSelector('.tbring-r'); await p.waitForTimeout(500); await auto();
+    await p.waitForSelector('#t-gear .tg-acts button:has-text("Export to save")', { state: 'attached', timeout: 60000 });
+    await p.locator('#t-gear button', { hasText: 'Export to save' }).click();
+    await p.locator('dialog.texport input[type=file]').setInputFiles(zpath);
+    await p.waitForSelector('.tx-unit', { timeout: 30000 });
+    const inSave = await p.locator('.tslot').evaluateAll(els => els.slice(0, 5).filter(e => !e.classList.contains('empty')).map(e => e.querySelector('.tslot-name').textContent)); // the friend is the sixth
+    assert.equal(await p.locator('.tx-unit').count(), inSave.length, 'every party unit is in the save');
+    assert.match(await p.locator('dialog.texport').innerText(), /Left out: .*friend unit/);
+    assert.equal(await p.locator('.tx-added').count(), 0, 'owned only adds nothing');
+    const save = async () => { const [d] = await Promise.all([p.waitForEvent('download'), p.locator('dialog.texport button', { hasText: 'Save the new save zip' }).click()]); return unz(await fs.readFile(await d.path())); };
+    const a = await save();
+    await p.locator('dialog.texport input[role=switch]').check();
+    await p.waitForSelector('.tx-add');
+    const b = await save();
+    for (const f of [a, b]) {
+      const man = JSON.parse(f.get('manifest.json')), camp = JSON.parse(f.get('campaign.json'));
+      assert.equal(sha(f.get('campaign.json')), man.entries['campaign.json'].sha256);
+      for (const k of CLIENTF) assert.equal(sha(f.get(k)), sha(clientBytes[k]), k);
+      assert.deepEqual(SV.checkState(camp, save0, known), []);
+      const deck = camp.party.decks.find(d => d.members.length === inSave.length && d.id !== 0);
+      assert.ok(deck, 'no party slot holds the exported party');
+    }
+    assert.deepEqual(JSON.parse(a.get('campaign.json')).inventory.items, save0.inventory.items, 'owned only changed the materia list');
+    assert.ok((await p.locator('.tx-added').count()) > 0, 'adding added nothing');
+    await p.locator('dialog.texport button', { hasText: 'Close' }).click();
+    await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
   });
   await test('no page errors', () => assert.deepEqual(errs, []));
   await b.close();

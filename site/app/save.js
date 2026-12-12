@@ -63,7 +63,7 @@ const MAX_ENTRY = 32 * 1024 * 1024;    // one unpacked file (a real campaign.jso
 const MAX_ENTRIES = 256;
 
 const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+export function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
 
 // SHA-256 (hex): the browser's own when it offers it (https, localhost, the Android app), otherwise a small JS one
 export async function sha256(bytes) {
@@ -105,7 +105,7 @@ async function inflate(data, expect) {
 }
 
 // Only entries whose name is in `wants` are unpacked (central directory sizes, so data descriptors are fine).
-async function unzip(buf, wants) {
+export async function unzip(buf, wants) {
   const dv = new DataView(buf);
   if (buf.byteLength < 22 || dv.getUint32(0, true) !== 0x04034b50) throw new Error('This file is not a zip archive.');
   let e = -1;
@@ -163,7 +163,7 @@ async function readFiles(fileList, wants) {
    Import: verify -> adapter -> account -> My Box + Team Builder
    ========================================================= */
 let adapterP;
-const adapter = () => (adapterP ??= import(new URL(asset(cfg().adapter), document.baseURI).href));
+export const adapter = () => (adapterP ??= import(new URL(asset(cfg().adapter), document.baseURI).href));
 
 // last line of defence, whatever the reader returned: known units and forms only, sane numbers, short text
 const FORMS = new Set(['1★', '2★', '3★', '4★', '5★', '6★', '7★', 'NV', 'NV+']);

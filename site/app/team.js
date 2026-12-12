@@ -14,6 +14,7 @@ import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped } from './offline.js';
 import { gearData, gearCards, gearList, fightOf, passivesData } from './teamgear.js';
+import { openExport } from './teamsave.js';
 
 const cfg = () => G.cfg.team;
 const fam = id => cfg().families.find(f => f.id === id) || { id, label: id, type: 'Support' };
@@ -1083,7 +1084,7 @@ export async function teamView() {
     const d = await load(`data/units/${m.id}.json`);
     return d?.leader?.effects?.length ? d.leader : null;
   };
-  let leadN = 0;
+  let leadN = 0, leadM = null;
   async function drawLeader() {
     const n = ++leadN;
     const members = st.slots.map((m, i) => (m ? { m, i } : null)).filter(Boolean);
@@ -1092,6 +1093,7 @@ export async function teamView() {
     if (n !== leadN) return; // the party changed while loading
     const withSkill = members.filter((x, k) => skills[k]);
     const at = members.find(x => x.i === st.lead) || withSkill[0] || members[0];
+    leadM = at.m; // the save export marks this unit as the party leader
     const L = skills[members.indexOf(at)];
     const ELS = G.cfg.elements || []; // (cfg() here is the Team Builder's own settings)
     const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1181,7 +1183,10 @@ export async function teamView() {
       const ok = await copyText(gearList(cards, title));
       toast(ok ? 'Gear list copied: equipment and materia with how many of each' : 'Could not copy: your browser blocked it');
     } }, 'Copy gear list') : null;
-    put(gearEl, intro, toggle, copyBtn, cards,
+    // Exvius Offline side with a save imported: write this party and its gear into the save (teamsave.js)
+    const exportBtn = readAccount() && cards.some(x => x.gearSet && !x.gearSet.friend) ? h('button.btn.sm.tg-copy', { type: 'button', onclick: () =>
+      openExport({ party: ms, leadId: (leadM && ms.includes(leadM) ? leadM : ms.find(x => !x.friend))?.id, items, fight, P, cards }) }, 'Export to save…') : null;
+    put(gearEl, intro, toggle, h('div.tg-acts', copyBtn, exportBtn), cards,
       h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
         'and it leaves out espers, gear enhancements and conditions other than the weapon held. The unit\'s own passives are counted first. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
   }

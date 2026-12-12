@@ -1644,3 +1644,14 @@ dialog:focus { outline: none; }
 .evtu img { display: block; width: 42px; height: 28px; object-fit: contain; image-rendering: pixelated; }
 .evtu.friend { outline: 1px dashed var(--gold); outline-offset: 1px; border-radius: 4px; }
 .tg-copy { margin: 6px 0; }
+.tg-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.tg-acts .tg-copy { margin: 0; }
+.tx-pick { margin: 10px 0 4px; }
+.tx-st { font-size: 13px; color: var(--gold-hi); margin: 6px 0; }
+.tx-unit { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 8px 0; background: rgba(3, 6, 20, .3); }
+.tx-u { margin: 0 0 4px; font-size: 14px; }
+.tx-added { color: var(--gold-hi); font-size: 12px; font-weight: 700; }
+.tx-add { border-left: 3px solid var(--gold); padding: 2px 8px; margin: 6px 0; }
+.tx-bad { color: #ff9a9a; font-weight: 600; }
+.texport .tswitch { margin: 6px 0; }
+.texport .chip[aria-pressed="true"] .dim { color: inherit; opacity: .8; }

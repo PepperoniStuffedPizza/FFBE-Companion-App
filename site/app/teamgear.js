@@ -272,7 +272,7 @@ export function gearCards(party, fight, items, cut, P = {}) {
         h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
         h('tbody', SLOTS.map(row)))));
     // what the card suggests, for the copy button (gearList)
-    card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean) };
+    card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean), set: r.set, id: m.id };
     return card;
   });
 }

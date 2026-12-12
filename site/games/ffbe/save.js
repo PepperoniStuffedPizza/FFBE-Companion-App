@@ -151,3 +151,133 @@ export async function parse(files, map, tools) {
     trophies: isObj(s.exvius_trophy) ? arr(s.exvius_trophy.claimed, 100000).length : 0,
   };
 }
+
+/* =========================================================
+   Export: write a Team Builder party back into the save (#/team, Equipment and abilities)
+   =========================================================
+   The rules below are Exvius Offline's own, read from its source (github.com/Elvlin/exvius-offline):
+   - roster rows: equipment is { "1": right hand, "2": left hand, "3": head, "4": body, "5", "6": accessories },
+     "0" = empty; materia is a list as long as the unit's materia slots (left as long as it is).
+   - owned equipment = the larger of the inventory.equipment count and the number of roster units wearing it
+     (player_state.equip_item_rows); owned materia = the inventory.items row of type 22 (materia_rows). Its equip
+     action refuses more wearers than copies, and before changing gear it first writes the worn copies into
+     inventory.equipment (_retain_owned_equipment) so none is lost: the export does the same.
+   - a deck holds at most 5 members (disp_order 0-4, member_type 1 = leader); the friend is never stored.
+   - on load, an equipment id missing from its F_EQUIP_ITEM_MST makes it refuse the whole save, so items are only
+     ever added from data/eo-items.json (its own lists). */
+const SLOT_NO = { R: '1', L: '2', Head: '3', Body: '4', A1: '5', A2: '6' };
+export const MATERIA_SLOTS = ['M1', 'M2', 'M3', 'M4'];
+const worn = (r, shiftToo = true) => [...Object.values(isObj(r.equipment) ? r.equipment : {}), ...(shiftToo ? Object.values(isObj(r.shift_equipment) ? r.shift_equipment : {}) : [])].map(String).filter(v => v && v !== '0');
+const wornM = (r, shiftToo = true) => [...arr(r.materia, 6), ...(shiftToo ? arr(r.shift_materia, 6) : [])].map(String).filter(v => v && v !== '0');
+const bump = (m, k, n = 1) => m.set(k, (m.get(k) || 0) + n);
+
+// the save, read for an export: copies (instance id, unit, form, level, materia slots), decks and what is owned.
+// s = the parsed campaign.json (parse() has already verified it); map = data/save-map.json
+export function exportView(s, map) {
+  const U = map?.units || {};
+  const copies = arr(s.roster, 20000).filter(r => isObj(r) && !r.guest && instOf(r.instance_id) && U[idOf(r.master_id)])
+    .map(r => ({ iid: instOf(r.instance_id), uid: U[idOf(r.master_id)][0], f: U[idOf(r.master_id)][1], lv: num(r.level, 999), slots: arr(r.materia, 6).length }));
+  const decks = arr(s.party?.decks, 20).filter(isObj).map(d => ({ id: num(d.id, 99), name: typeof d.name === 'string' ? d.name.slice(0, 40) : `Party ${num(d.id, 99) + 1}`, n: arr(d.members, 6).length }));
+  return { copies, decks, profile: isObj(s.identity) ? s.identity.handle_name : null };
+}
+// what the party may wear: every owned copy (keys 'e<id>' / 'm<id>' as the app's gear data names them), less the copies
+// units outside the party keep wearing (and the party's own Brave Shift forms, which the export leaves alone)
+export function freeStock(s, partyIids) {
+  const inParty = new Set(partyIids), wearers = new Map(), out = new Map();
+  for (const r of arr(s.roster, 20000)) if (isObj(r)) for (const id of worn(r)) bump(wearers, id);
+  for (const e of arr(s.inventory?.equipment, 20000)) if (isObj(e) && idOf(String(e.item_id))) { const id = String(e.item_id); wearers.set(id, Math.max(wearers.get(id) || 0, num(e.count, 1e6))); }
+  for (const [id, n] of wearers) out.set(`e${id}`, n);
+  for (const e of arr(s.inventory?.items, 50000)) if (isObj(e) && String(e.item_type) === '22' && idOf(String(e.item_id))) bump(out, `m${e.item_id}`, num(e.count, 1e6));
+  for (const r of arr(s.roster, 20000)) {
+    if (!isObj(r)) continue;
+    const mine = inParty.has(instOf(r.instance_id));
+    for (const id of mine ? worn({ shift_equipment: r.shift_equipment }) : worn(r)) bump(out, `e${id}`, -1);
+    for (const id of mine ? arr(r.shift_materia, 6).map(String).filter(v => v && v !== '0') : wornM(r)) bump(out, `m${id}`, -1);
+  }
+  return out;
+}
+// write the plan into s (a copy is made): plan = { deck, lead (index of the leader in members, default 0), members:
+// [{ iid, set: { R: 'e…', …, M1: 'm…' } }], add: { 'e…'|'m…': n } }. Returns the new state.
+export function writeParty(s0, plan) {
+  const s = structuredClone(s0);
+  const inv = s.inventory;
+  inv.equipment = Array.isArray(inv.equipment) ? inv.equipment : [];
+  inv.items = Array.isArray(inv.items) ? inv.items : [];
+  // 1. worn equipment copies into inventory.equipment first (Exvius Offline's _retain_owned_equipment)
+  const wearers = new Map();
+  for (const r of s.roster) if (isObj(r)) for (const id of worn(r)) bump(wearers, id);
+  const eqRow = id => inv.equipment.find(e => String(e.item_id) === id);
+  for (const [id, n] of wearers) { const row = eqRow(id); if (row) row.count = Math.max(num(row.count, 1e6), n); else inv.equipment.push({ item_id: +id, count: n }); }
+  // 2. the copies the player chose to add
+  for (const [key, n] of Object.entries(plan.add || {})) {
+    const id = key.slice(1);
+    if (!(n > 0) || !ID.test(id)) continue;
+    if (key[0] === 'e') { const row = eqRow(id); if (row) row.count = num(row.count, 1e6) + n; else inv.equipment.push({ item_id: +id, count: n }); }
+    else { const row = inv.items.find(e => String(e.item_type) === '22' && String(e.item_id) === id); if (row) row.count = num(row.count, 1e6) + n; else inv.items.push({ item_type: 22, item_id: +id, count: n }); }
+  }
+  // 3. each member's gear
+  const byIid = new Map(s.roster.filter(isObj).map(r => [String(r.instance_id), r]));
+  for (const m of plan.members) {
+    const r = byIid.get(m.iid);
+    if (!r) throw new Error('A unit of the party is no longer in this save.');
+    r.equipment = Object.fromEntries(Object.entries(SLOT_NO).map(([k, n]) => [n, m.set[k] ? m.set[k].slice(1) : '0']));
+    const slots = arr(r.materia, 6).length;
+    if (slots) r.materia = MATERIA_SLOTS.slice(0, slots).map(k => (m.set[k] ? m.set[k].slice(1) : '0'));
+  }
+  // 4. the deck: these units in order, the first as leader
+  const deck = s.party.decks.find(d => isObj(d) && String(d.id) === String(plan.deck));
+  if (!deck) throw new Error('That party slot is not in this save.');
+  const lead = plan.lead >= 0 && plan.lead < Math.min(5, plan.members.length) ? plan.lead : 0;
+  deck.members = plan.members.slice(0, 5).map((m, i) => ({ member_type: i === lead ? 1 : 0, disp_order: i, instance_id: byIid.get(m.iid).instance_id }));
+  return s;
+}
+// the checks Exvius Offline runs (import, load, equip), applied to the new state before it is written.
+// known = { equip: Set, materia: Set } (data/eo-items.json). Returns a list of problems (empty = fine).
+export function checkState(s, before, known) {
+  const issues = [];
+  if (typeof s.version !== 'number') issues.push('no numeric version');
+  for (const k of ['meta', 'identity', 'rank', 'currencies', 'inventory', 'party', 'progress']) if (!isObj(s[k])) issues.push(`no ${k}`);
+  if (!Array.isArray(s.roster)) return [...issues, 'no roster'];
+  if (s.roster.length !== before.roster.length) issues.push('the roster changed size');
+  const byIid = new Map();
+  for (const r of s.roster) {
+    if (!isObj(r)) continue;
+    byIid.set(String(r.instance_id), r);
+    for (const [slot, id] of Object.entries(isObj(r.equipment) ? r.equipment : {})) {
+      if (!/^[1-6]$/.test(slot)) issues.push(`unit ${r.instance_id}: equipment slot ${slot}`);
+      if (String(id) !== '0' && String(id) !== '' && !known.equip.has(String(id))) issues.push(`unit ${r.instance_id}: equipment ${id} is not in Exvius Offline's data`);
+    }
+    for (const id of wornM(r, false)) if (!known.materia.has(id)) issues.push(`unit ${r.instance_id}: materia ${id} is not in Exvius Offline's data`);
+  }
+  const ids = new Set();
+  for (const d of arr(s.party?.decks, 20)) {
+    if (!isObj(d) || ids.has(String(d.id))) { issues.push('a party slot is repeated'); continue; }
+    ids.add(String(d.id));
+    const members = arr(d.members, 99);
+    if (members.length > 5) issues.push(`party ${d.id}: ${members.length} members`);
+    const order = new Set(), seen = new Set();
+    for (const m of members) {
+      const iid = String(m?.instance_id ?? '');
+      if (!byIid.has(iid)) issues.push(`party ${d.id}: a member is not in the roster`);
+      if (![0, 1].includes(+m?.member_type)) issues.push(`party ${d.id}: member type`);
+      if (seen.has(iid)) issues.push(`party ${d.id}: a unit twice`);
+      const o = +m?.disp_order;
+      if (!(o >= 0 && o < 5) || order.has(o)) issues.push(`party ${d.id}: slot order`);
+      order.add(o); seen.add(iid);
+    }
+  }
+  if (!ids.has(String(s.party?.active_deck))) issues.push('the active party is missing');
+  // owned covers worn: equipment from inventory.equipment, materia from inventory.items (type 22)
+  const own = new Map(), use = new Map();
+  for (const e of arr(s.inventory.equipment, 20000)) if (isObj(e)) own.set(`e${e.item_id}`, num(e.count, 1e6));
+  for (const e of arr(s.inventory.items, 50000)) if (isObj(e) && String(e.item_type) === '22') bump(own, `m${e.item_id}`, num(e.count, 1e6));
+  for (const r of s.roster) if (isObj(r)) { for (const id of worn(r)) bump(use, `e${id}`); for (const id of wornM(r)) bump(use, `m${id}`); }
+  const wasM = new Map();
+  for (const r of before.roster) if (isObj(r)) for (const id of wornM(r)) bump(wasM, `m${id}`);
+  for (const [k, n] of use) {
+    // a save may already wear more materia than its list holds; the export never makes that worse
+    const cap = (own.get(k) || 0) + (k[0] === 'm' ? Math.max(0, (wasM.get(k) || 0) - (own.get(k) || 0)) : 0);
+    if (n > cap) issues.push(`${k.slice(1)}: worn by ${n}, owned ${own.get(k) || 0}`);
+  }
+  return issues;
+}

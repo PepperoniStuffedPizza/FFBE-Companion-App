@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private static final int PICK_FILE = 7;
 
     private static final int MAX_SAVE = 16 * 1024 * 1024;
+    private static final int MAX_ZIP = 64 * 1024 * 1024;
 
     private WebView web;
     private UpdateChecker updates;
@@ -255,6 +256,31 @@ public class MainActivity extends Activity {
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
                 v.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/FFBE Companion");
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (uri == null) return "Could not save the file.";
+                try (OutputStream o = getContentResolver().openOutputStream(uri)) { o.write(bytes); }
+                return "Saved to Downloads/FFBE Companion/" + safe;
+            } catch (Exception e) {
+                return "Could not save the file.";
+            }
+        }
+        @JavascriptInterface
+        public String saveZip(String name, String base64) {
+            // the Team Builder's save export (a new Exvius Offline save zip): same rules as saveFile, a .zip in
+            // Downloads/FFBE Companion, never over an existing file (MediaStore adds a number to a repeated name)
+            Uri page = Uri.parse(currentUrl);
+            if (!"https".equals(page.getScheme()) || !HOST.equals(page.getHost())) return "Not allowed.";
+            if (name == null || base64 == null || base64.length() > MAX_ZIP / 3 * 4 + 4) return "Could not save the file.";
+            String safe = name.replaceAll("[^A-Za-z0-9._-]+", "_").replaceAll("^\\.+", "");
+            if (safe.length() > 80) safe = safe.substring(0, 80);
+            if (!safe.endsWith(".zip")) safe = safe + ".zip";
+            try {
+                byte[] bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP);
+                if (bytes.length < 22 || bytes[0] != 'P' || bytes[1] != 'K') return "Could not save the file.";
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
                 v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/FFBE Companion");
                 Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                 if (uri == null) return "Could not save the file.";
