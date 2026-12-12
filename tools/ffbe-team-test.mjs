@@ -601,6 +601,15 @@ if (process.argv.includes('--browser')) {
       assert.equal(now[0], kept, 'kept unit moved');
       for (const n of now.slice(1, 5)) { assert.ok(!seen.has(n), `${n} picked again on press ${k + 1}`); seen.add(n); }
     }
+    // the closest alternatives keep the set-aside units out too, and say so; each shows its job
+    const cur = await names();
+    await p.locator('.tslot').nth(2).click(); await p.waitForSelector('.talts li');
+    const alts = await p.locator('.talts li b').allInnerTexts();
+    const back = alts.filter(n => seen.has(n) && !cur.includes(n));
+    assert.equal(back.length, 0, `set-aside units offered: ${back.join(', ')}`);
+    assert.match(await p.locator('.talts').innerText(), /set aside by Another team/);
+    assert.ok(await p.locator('.talts li .talts-types .ttype').count() > 0, 'no job pills');
+    await p.locator('dialog.tsheet button', { hasText: 'Close' }).click();
     await p.locator('.toast.undo button').click(); await p.waitForTimeout(300);
     assert.deepEqual(await names(), last, 'Undo');
   });

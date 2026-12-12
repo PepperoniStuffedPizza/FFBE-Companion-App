@@ -1655,3 +1655,5 @@ dialog:focus { outline: none; }
 .tx-bad { color: #ff9a9a; font-weight: 600; }
 .texport .tswitch { margin: 6px 0; }
 .texport .chip[aria-pressed="true"] .dim { color: inherit; opacity: .8; }
+.talts-types { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.talts-types .ttype { height: 17px; padding: 0 5px; font-size: 9.5px; }

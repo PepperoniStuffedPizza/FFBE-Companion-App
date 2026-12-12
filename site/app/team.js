@@ -655,8 +655,11 @@ export async function teamView() {
     const own = Object.keys(readBox().units).length;
     const pool = isF ? narrow(allPool(), true) : narrow(st.pool === 'all' || !own ? allPool() : boxPool(), false);
     const taken = new Set(others.filter(x => !x.friend).map(x => x.key));
+    // units Another team set aside stay out here too, as in auto-pick (reported 2026-12-12: a set-aside unit was
+    // offered as the best swap, so the alternatives disagreed with the team auto-pick had just made)
+    const aside = st.skipFor === skipKey() ? (isF ? st.skipF : st.skip) : new Set();
     const as = x => (isF ? { ...x, friend: true } : x);
-    const top = pool.filter(x => x.id !== m.id && (isF || !taken.has(x.key))).map(x => [x, score([...others, as(x)], needs, c)])
+    const top = pool.filter(x => x.id !== m.id && !aside.has(x.key) && (isF || !taken.has(x.key))).map(x => [x, score([...others, as(x)], needs, c)])
       .sort((a, b) => b[1] - a[1] || b[0].pow - a[0].pow).slice(0, 3).map(([x]) => x);
     if (!top.length) return null;
     const now = [...others, m], fit0 = fitPct(now, needs, c);
@@ -671,6 +674,7 @@ export async function teamView() {
       return { gain: pickTop(gain), lose: pickTop(lose), fit: fitPct(then, needs, c) };
     };
     return h('div.talts', h('p.fg-l', 'Closest alternatives'),
+      aside.size ? h('p.dim.small', `Units set aside by Another team (${aside.size}) aren't offered. Press Auto-pick to start over with every unit.`) : null,
       h('ul.talts-l', top.map(x => {
         const d = diff(x), df = d.fit - fit0;
         return h('li', h('button.tprow', { type: 'button', onclick() {
@@ -680,6 +684,8 @@ export async function teamView() {
         } },
         img(x.u.icon, '', { w: 56, h: 38, cls: 'uic' }),
         h('span.tp-t', h('b', x.name), h('span.dim', ` ${tierLabel(x.tier)}`), !isF && readBox().units[x.id] && st.pool === 'all' ? h('span.tp-mine', 'In box') : null,
+          // its job, so a swap that changes the party's shape (a damage dealer for a support) shows at a glance
+          h('span.talts-types', typesOf(x.p).map(typePill)),
           h('span.talts-d.small', d.gain.map(t => h('span.talts-g', `+${t}`)), d.lose.map(t => h('span.talts-x', `−${t}`)), !d.gain.length && !d.lose.length ? h('span.dim', 'Covers the same needs') : null)),
         h('span.tp-gain', { title: 'The fit with this unit instead' }, `${d.fit}%`, df ? h('span.dim.small', ` ${df > 0 ? '+' : '−'}${Math.abs(df)}`) : null)));
       })));
