@@ -103,7 +103,8 @@ const typePill = t => h('span.ttype', { 'data-tone': cfg().types[t]?.tone || 'st
    Scoring: how well a party meets a list of needs
    ========================================================= */
 // ctx: { weak: Set, resist: Set, races: [], bonus: Map(id -> pct), clear: Map(id -> how many clears used it),
-//        res: { el: resistance % } over the fight's bosses (null without any), noMag: a "No magic" mission is on }
+//        res: { el: resistance % } over the fight's bosses (null without any), noMag: a "No magic" mission is on,
+//        five: set by the page when there is no friend, so only the five units fight }
 function ctxOf(needs, ev, bosses = [], mis = []) {
   const weak = new Set(needs.filter(n => n.k === 'el').map(n => n.el));
   const resist = new Set(needs.filter(n => n.k === 'avoid').map(n => n.el));
@@ -203,7 +204,10 @@ function meet(n, ms, c) {
     const d = ms.map(m => [m, dmgOf(m, c)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     // the top three hitters (the friend is usually one): 100 power each would be full marks
     const v = ((d[0]?.[1] || 0) + 0.75 * (d[1]?.[1] || 0) + 0.5 * (d[2]?.[1] || 0)) / (2.25 * 100);
-    return { s: Math.min(1, v), by: d.slice(0, 3).map(([m]) => m) };
+    // without a friend only these five fight (c.five): nobody else adds damage, so the fourth and fifth hitters'
+    // damage still helps; a small bonus that steers auto-pick, not counted in the fit %
+    const more = c.five ? ((d[3]?.[1] || 0) + (d[4]?.[1] || 0)) / 1000 : 0;
+    return { s: Math.min(1, v), by: d.slice(0, 3).map(([m]) => m), extra: more };
   }
   if (n.k === 'avoid') {
     const by = ms.filter(m => m.pow >= 40 && m.p.els.length && m.p.els.every(e => e === n.el || c.resist.has(e)));
@@ -253,6 +257,10 @@ const maxOf = needs => needs.filter(n => n.k !== 'avoid').reduce((a, n) => a + n
 const fitPct = (ms, needs, c) => Math.max(0, Math.min(100, Math.round((score(ms, needs, c, false) / Math.max(1, maxOf(needs))) * 100)));
 
 /* ---------- auto-pick: greedy fill, then single swaps until none helps ---------- */
+// how well a unit suits this boss as a hitter: its damage against the bosses' resistances (dmgOf), more with its own
+// killers for their race. Breaks ties only: when no unit can raise the score (every job is covered, as often happens
+// for the fifth slot and the friend), the slot goes to the best hitter for this fight, not the first unit in the list.
+const suits = (m, c) => dmgOf(m, c) * (c.races.length && m.p.own.some(r => c.races.includes(r)) ? 1.2 : 1);
 // most = how many of the five slots may be filled (a "Party of 4 or less" mission)
 function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.length) {
   const team = slots.map(s => (s && s.pin ? s : null));
@@ -267,7 +275,7 @@ function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.l
       if (taken.has(cand.key)) continue;
       team[i] = cand;
       const v = score(party(), needs, c);
-      if (v > topV + 1e-9) { topV = v; top = cand; }
+      if (v > topV + 1e-9 || (v > topV - 1e-9 && suits(cand, c) > suits(top, c))) { topV = Math.max(v, topV); top = cand; }
     }
     team[i] = top;
     return top;
@@ -290,7 +298,7 @@ function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.l
     for (const cand of all) {
       fr = { ...cand, friend: true };
       const v = score(party(), needs, c);
-      if (v > topV + 1e-9) { topV = v; top = fr; }
+      if (v > topV + 1e-9 || (v > topV - 1e-9 && suits(fr, c) > suits(top, c))) { topV = Math.max(v, topV); top = fr; }
     }
     fr = top;
     improve(2);
@@ -420,7 +428,8 @@ export async function teamView() {
   const misOn = () => (EV?.missions ? [...st.ms].map(i => EV.missions[i]).filter(Boolean) : []);
   const needsNow = () => (EV ? withMissions(EV.groups[st.d ?? EV.groups.length - 1]?.needs || [], misOn()) : goalOf()?.needs || []);
   const bossesNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.bosses || [] : []);
-  const ctxNow = needs => ctxOf(needs, EV, bossesNow(), misOn());
+  // five: the friend slot is empty and won't be filled, so only the party's five units fight
+  const ctxNow = needs => Object.assign(ctxOf(needs, EV, bossesNow(), misOn()), { five: !st.friend && !st.fillFriend });
   // how many of the five slots a "Party of N or less" mission allows (the friend counts when "Companion included")
   const slotCap = () => Math.min(T.slots, ...misOn().filter(m => m.k === 'max').map(m => m.n - (m.co && (st.friend || st.fillFriend) ? 1 : 0)));
   const party = () => [...st.slots.filter(Boolean), ...(st.friend ? [st.friend] : [])];

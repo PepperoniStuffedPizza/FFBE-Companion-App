@@ -129,6 +129,18 @@ await test('"Use magic": a unit with spells or a magic school counts, a pure fig
   assert.equal(T.meet({ k: 'spell' }, [mk('Mage', { nm: '_S:1' })], c).s, 1);
   assert.equal(T.meet({ k: 'spell' }, [mk('Learner', { kit: ['magic|Black'] })], c).s, 1);
 });
+await test('no friend (only five fight): a fourth and fifth hitter still count in auto-pick, not in the fit %', () => {
+  const needs = [{ k: 'dmg', w: 3 }];
+  const big = [1, 2, 3].map(i => mk(`Big ${i}`, { powP: 100 }));
+  const small = mk('Small Hitter', { powP: 40 }), idle = mk('Idle', {});
+  const c5 = Object.assign(T.ctxOf(needs, null), { five: true }), c6 = T.ctxOf(needs, null);
+  assert.equal(T.meet(needs[0], [...big, idle], c6).s, 1, 'three 100s are full marks');
+  near(T.score([...big, small], needs, c5) - T.score([...big, idle], needs, c5), 3 * 0.04, 'the fourth hitter adds a little');
+  near(T.score([...big, small], needs, c6), T.score([...big, idle], needs, c6), 'with a friend coming it adds nothing');
+  assert.equal(T.fitPct([...big, small], needs, c5), T.fitPct([...big, idle], needs, c5), 'fit % unchanged');
+  const r = T.autoPick([null, null, null, null], null, [idle, ...big, small], [], needs, c5, false);
+  assert.ok(r.team.some(m => m.name === 'Small Hitter'), r.team.map(m => m.name).join(', '));
+});
 await test('roles that don\'t stack: a second mitigator earns nothing, a second healer still earns the backup bonus', () => {
   const c = T.ctxOf([], null);
   const mit = [{ k: 'fam', fam: 'mitig', min: 2, w: 2 }], heal = [{ k: 'fam', fam: 'heal', min: 2, w: 2 }];
