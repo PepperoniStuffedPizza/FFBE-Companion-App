@@ -257,10 +257,6 @@ const maxOf = needs => needs.filter(n => n.k !== 'avoid').reduce((a, n) => a + n
 const fitPct = (ms, needs, c) => Math.max(0, Math.min(100, Math.round((score(ms, needs, c, false) / Math.max(1, maxOf(needs))) * 100)));
 
 /* ---------- auto-pick: greedy fill, then single swaps until none helps ---------- */
-// how well a unit suits this boss as a hitter: its damage against the bosses' resistances (dmgOf), more with its own
-// killers for their race. Breaks ties only: when no unit can raise the score (every job is covered, as often happens
-// for the fifth slot and the friend), the slot goes to the best hitter for this fight, not the first unit in the list.
-const suits = (m, c) => dmgOf(m, c) * (c.races.length && m.p.own.some(r => c.races.includes(r)) ? 1.2 : 1);
 // most = how many of the five slots may be filled (a "Party of 4 or less" mission)
 function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.length) {
   const team = slots.map(s => (s && s.pin ? s : null));
@@ -275,7 +271,7 @@ function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.l
       if (taken.has(cand.key)) continue;
       team[i] = cand;
       const v = score(party(), needs, c);
-      if (v > topV + 1e-9 || (v > topV - 1e-9 && suits(cand, c) > suits(top, c))) { topV = Math.max(v, topV); top = cand; }
+      if (v > topV + 1e-9) { topV = v; top = cand; }
     }
     team[i] = top;
     return top;
@@ -298,7 +294,7 @@ function autoPick(slots, friend, pool, all, needs, c, fillFriend, most = slots.l
     for (const cand of all) {
       fr = { ...cand, friend: true };
       const v = score(party(), needs, c);
-      if (v > topV + 1e-9 || (v > topV - 1e-9 && suits(fr, c) > suits(top, c))) { topV = Math.max(v, topV); top = fr; }
+      if (v > topV + 1e-9) { topV = v; top = fr; }
     }
     fr = top;
     improve(2);

@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.23",
+    "date": "2026-12-12",
+    "changes": [
+      "Team Builder: with the friend slot empty and Fill the friend slot off, auto-pick now assumes only your five units fight. Nobody else adds damage then, so the damage of a fourth and fifth hitter counts too (as a small steer, not in the fit %). The last slot no longer falls to the first unit in the list once every role is covered: it goes to a unit that hits this boss well. Over all 870 events the fit is unchanged (97.8%), the five deal about 18% more damage, and the unit most often left adding nothing went from 118 events to 38."
+    ]
+  },
+  {
     "version": "1.0.22",
     "date": "2026-12-11",
     "changes": [

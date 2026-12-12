@@ -612,3 +612,10 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Finding: role levels were already scored by the strongest provider only, so the effect is small. Most "passengers" are the friend slot (Rain in 461 of 870 events) once five units cover every need: the friend then falls to the first unit in the list. Rewarding damage past full marks was tried and dropped: it made the friend the same top hitter everywhere (distinct units fell).
 - [x] With the friend slot left empty (Fill the friend slot off): mean fit 97.81% -> 97.86%, units adding under 1 point 8.0% -> 7.5%, distinct units 490 -> 499, Daisy 249 -> 182, Wilhelm 244 -> 182. A fifth slot with nothing left to cover still falls to the first unit in the list (Rain, 118 of 870 events; 506 with the friend slot filled).
 - [x] Test: a second mitigator earns nothing, a second healer earns the bonus, the fit % ignores it. 54 passed.
+
+## Phase 59: five units without a friend v1.0.23 (2026-12-12)
+- [x] With no friend (slot empty, Fill the friend slot off) only five units fight: the page sets `ctx.five`, and the `dmg` need gives auto-pick a small extra for the fourth and fifth hitters' damage (dmgOf / 1000, never in the fit %).
+- [x] Why: with the friend slot off, 264 of 870 teams had a member adding under 1 point of fit; in 261 the damage need was already full marks from the top three hitters, so the last slot fell to the first unit in the list (Rain, 118).
+- [x] Measured over every event's last fight (870), every unit, friend slot off: fit 97.86% -> 97.83%, the five's damage 369 -> 437 (+18%), distinct units 499 -> 498, the most common member adding nothing Rain 118 -> Chow 38. Friend slot on: unchanged.
+- [x] Tried and dropped: breaking ties by the best hitter for the boss (friend and fifth slot). The same strong unit won almost every tie (Determined Crimson Blade Rain as friend in 405 events), distinct units 502 -> 485.
+- [x] Test: the fourth hitter adds a little with no friend, nothing with one, the fit % is unchanged, and auto-pick takes it. 55 passed.
