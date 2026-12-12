@@ -619,3 +619,7 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Measured over every event's last fight (870), every unit, friend slot off: fit 97.86% -> 97.83%, the five's damage 369 -> 437 (+18%), distinct units 499 -> 498, the most common member adding nothing Rain 118 -> Chow 38. Friend slot on: unchanged.
 - [x] Tried and dropped: breaking ties by the best hitter for the boss (friend and fifth slot). The same strong unit won almost every tie (Determined Crimson Blade Rain as friend in 405 events), distinct units 502 -> 485.
 - [x] Test: the fourth hitter adds a little with no friend, nothing with one, the fit % is unchanged, and auto-pick takes it. 55 passed.
+
+## Phase 60: copy the gear list v1.0.24 (2026-12-12)
+- [x] Copy gear list button in Equipment and abilities: `gearList()` in teamgear.js counts each card's set (`card.gearSet`), equipment and materia apart, with the units wearing each; the friend's set is left out. Clipboard API, with a hidden textarea and execCommand as the fallback for WebViews.
+- [x] Test: pressing it copies a list whose counts add up to the cards' sets (friend left out). 56 passed.

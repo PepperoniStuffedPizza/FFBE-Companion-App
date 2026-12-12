@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.24",
+    "date": "2026-12-12",
+    "changes": [
+      "Team Builder, Equipment and abilities: new Copy gear list button. It copies the party's suggested equipment and materia as text, each item with how many you need and which units wear it, most needed first. A friend's unit brings its own gear, so its set isn't counted. The list follows the date switch."
+    ]
+  },
+  {
     "version": "1.0.23",
     "date": "2026-12-12",
     "changes": [
