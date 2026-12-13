@@ -652,3 +652,12 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] **Code:** units.js `unitIndex()` (copies, gameWords, cats; `listed` leaves copies out), Category kit filter, `?origin=` links, Game and Categories rows in Tags, search words; search-index.js (copies out, gameWords in; search.json rebuilt); box.js add list; team.js pool and leader skill (categories first, then the old estimate).
 - [x] Rebuilt: team units and tags, events, gear (two release years moved from 2020 to 2021, Nerine and Vermilion Blade Ardyn, so their trust rewards' dates moved with them: the "trust reward never before its unit" test caught it).
 - [x] Checked in Chromium: a unit's Game / Categories rows, ?cat=Royal Arms (181 units), ?origin=FFXV (30), the list (1,276), a story copy's page still opens, Offline banners (the four newest: no broken pictures), events, shops: 0 errors. Tests 72 passed.
+
+## Phase 65: Exvius Offline pages (from upstream v1.1.0) v1.0.30 (2026-12-13)
+- [x] Asked for: bring over upstream's four offline additions: event details, permanent shop pages, Exvius Offline-only item pages, Exvius Offline-only units.
+- [x] **Files from upstream:** data/offline/events (1,036), shops (86), items (314), units (Xon and his Brave Shift form), eo-items.json, item-uses.json, shops-index.json, units-index.json; art-box.json; the whole save-map.json (Xon's eo- ids back in); 39 of Xon's pictures; 3 kind icons; game.json `sourceIcons`.
+- [x] **Code:** offline.js replaced with upstream's; core.js `unitFile`, `onInput`, `put`, `banner`; views.js card/banner/cost-plan parts (`secPair` exported); events.js `bannerImg`, `shopCards`, `evenPanels`, event detail sections with the original battles beside them; units.js eo units in `unitIndex()`, unit page, Units list row; items.js "Where to use it"; main.js routes for eo items and shops; box.js, boxunit.js, save.js, team.js load units through `unitFile`; Team Builder pool takes eo units on the Offline side only; app.css three-way merged with upstream's.
+- [x] Rebuilt: team units (Xon rated; eo units left out of the damage and date percentiles, so no other unit's rating moved), search (Xon and the 314 items).
+- [x] Checked in Chromium on both sides, 0 errors and no broken pictures: Xon's page, Units (the "Only in Exvius Offline" row), a shop, an eo item, an event with its Offline battles next to the original ones, an item's "Where to use it", Team Builder, My Box.
+- [x] Tests: 72 passed.
+

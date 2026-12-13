@@ -12,7 +12,7 @@
 // account = { v: 1, source, exportedAt, importedAt, profile: { name, rank, gil, lapis }, units: [{ uid, f, ex }],
 //   unknownUnits: [{ id, n }], vcs: { id: n }, espers: [{ id, rank, level }], parties: [{ name, active, members }],
 //   cleared: { m: [mission ids], c: { mission id: [challenge numbers] } }, counters: { KEY: n }, trophies }
-import { G, load, rows, h, img, fmt, store, toast, asset, appVersion, changelog, ask, choose, search, cmp } from './core.js';
+import { G, load, rows, h, img, fmt, store, toast, asset, appVersion, changelog, ask, choose, search, cmp, unitFile } from './core.js';
 import { section, why, quick, pill } from './views.js';
 import { fillFromSave, clearSaveCopies } from './box.js';
 import { unitIndex, standStage } from './units.js';
@@ -462,7 +462,7 @@ async function partyPanel(acc, UI) {
     let uid = m?.uid, label = m?.f, fid = m?.fid;
     if (!uid && fid && map?.units?.[fid]) [uid, label] = map.units[fid];
     if (!uid) return null;
-    const u = await load('data/units/' + uid + '.json');
+    const u = await load(unitFile(uid));
     if (!u) return null;
     const forms = u.forms || [];
     const f = forms.find(x => x.id === fid) || forms.find(x => x.label === label) || forms[forms.length - 1] || null;
@@ -546,7 +546,7 @@ async function myUnitsPanel(acc, UI, params) {
 }
 
 async function copyPage(acc, o, UI) {
-  const [u, items, vcIdx, esIdx, map] = await Promise.all([load('data/units/' + o.uid + '.json'), load('data/items.json'), load('data/visioncards.json'), load('data/espers.json'), load('data/save-map.json')]);
+  const [u, items, vcIdx, esIdx, map] = await Promise.all([load(unitFile(o.uid)), load('data/items.json'), load('data/visioncards.json'), load('data/espers.json'), load('data/save-map.json')]);
   if (!u) return h('p.dim', 'This unit is not in the companion\'s data.');
   const f = (u.forms || []).find(x => x.id === o.fid) || (u.forms || []).find(x => x.label === o.f) || (u.forms || []).at(-1) || null;
   const itemRow = k => (items?.rows?.[k] ? { key: k, name: items.rows[k][0], icon: items.rows[k][4] } : null);

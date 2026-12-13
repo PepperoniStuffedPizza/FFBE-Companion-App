@@ -6,13 +6,13 @@
 // The address carries the whole team (u=, fr=, ev=, d=, goal=, pool=), so a link reopens it.
 // Two filters narrow who can be picked: units marked as reserves in My Box (nr=0 lets them back in), and, when
 // building for an event, units that were not out yet on its start date on its server (od=0 turns that off).
-import { G, load, rows, h, img, fmt, store, toast, search, cmp, STATS } from './core.js';
+import { G, load, rows, h, img, fmt, store, toast, search, cmp, STATS, unitFile } from './core.js';
 import { section, why, pill, jumpBar } from './views.js';
 import { readBox, bestForm, setReserve } from './box.js';
 import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
-import { scoped } from './offline.js';
+import { scoped, isOffline } from './offline.js';
 import { gearData, gearCards, gearList, fightOf, passivesData } from './teamgear.js';
 import { openExport } from './teamsave.js';
 
@@ -371,7 +371,7 @@ export async function teamView() {
   }).filter(Boolean);
   let allPoolC = null;
   // every unit once: Brave Shift forms are their unit's other side in battle, not a separate unit to pick
-  const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).filter(id => !D.ui.shiftOf?.[id] && !D.ui.copies?.has(id)).map(id => member(D, id)).filter(Boolean));
+  const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).filter(id => !D.ui.shiftOf?.[id] && !D.ui.copies?.has(id) && (isOffline() || !id.startsWith('eo-'))).map(id => member(D, id)).filter(Boolean));
 
   /* ---------- who may be picked: reserves, and units out by the event's date ---------- */
   const reserves = () => new Set(Object.keys(readBox().reserve || {}));
@@ -503,7 +503,7 @@ export async function teamView() {
     // party) its basic attack played once, then its battle-ready stance. The icon shows until the unit's
     // file has loaded.
     const stage = h('span.tslot-stage', img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }));
-    load(`data/units/${m.id}.json`).then(u => {
+    load(unitFile(m.id)).then(u => {
       if (!u) return;
       const want = !m.tier || m.tier === 'all' ? null : String(m.tier).startsWith('NV') ? 'NV' : `${m.tier}★`;
       const f = (u.forms || []).find(x => x.label === want) || (u.forms || []).at(-1);
@@ -1090,7 +1090,7 @@ export async function teamView() {
      The Gathering, CW roles…), else a series by the unit's game, an element by the elements it deals (an estimate). */
   const leaderOf = async m => {
     if (!m || !String(m.tier).startsWith('NV')) return null;
-    const d = await load(`data/units/${m.id}.json`);
+    const d = await load(unitFile(m.id));
     return d?.leader?.effects?.length ? d.leader : null;
   };
   let leadN = 0, leadM = null;

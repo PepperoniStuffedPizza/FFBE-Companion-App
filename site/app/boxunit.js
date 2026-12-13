@@ -2,7 +2,7 @@
 // level, stat pots, equipment and materia, and shows the stats that come from them. Copies filled from a game save
 // start with the save's values; anything can be changed here, and stays until the next save import replaces them.
 // Game rules (level caps, equipment slots, notes) come from game.json -> box.
-import { G, load, h, img, fmt, toast, ask, cmp, STATS } from './core.js';
+import { G, load, h, img, fmt, toast, ask, cmp, STATS, unitFile } from './core.js';
 import { section, why, pill } from './views.js';
 import { readBox, writeBox, formsFor, formLabel, isNV, isReserve, setReserve } from './box.js';
 import { animatedSprite, unitStand } from './units.js';
@@ -34,7 +34,7 @@ const exBonus = (f, ex) => {
 };
 
 export async function boxUnitView(uid, params) {
-  const [u, items] = await Promise.all([load('data/units/' + uid + '.json'), load('data/items.json')]);
+  const [u, items] = await Promise.all([load(unitFile(uid)), load('data/items.json')]);
   if (!u) return h('div.page', h('p.dim', 'This unit is not in the companion\'s data.'), h('p', h('a.btn.sm', { href: '#/box' }, '‹ My Box')));
   const itemRow = key => { const r = items?.rows?.[key]; return r ? { key, name: r[0], kind: r[1], cat: r[2], type: r[3], icon: r[4], server: r[5], rarity: r[6] } : null; };
   const forms = formsFor(u.rarity, u.maxRarity);

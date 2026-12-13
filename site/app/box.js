@@ -10,6 +10,7 @@
 import { G, load, rows, h, img, fmt, store, toast, search, ask, cmp } from './core.js';
 import { why, quick, filterSheet, section } from './views.js';
 import { isOffline, scoped } from './offline.js';
+import { eoUnits } from './units.js';
 
 // one box per side: "box" (Official) and "offline.box" (Exvius Offline, where a save import fills it)
 const KEY = () => scoped('box');
@@ -223,7 +224,7 @@ export async function boxView(id, params) {
   // a box filled from a save before copies kept their details gets them from the imported save (Offline side)
   if (isOffline()) { try { const acc = (await import('./save.js')).readAccount(); if (acc?.owned) upgradeSaveCopies(acc.owned); } catch { /* no save */ } }
   const [ui, vi] = await Promise.all([load('data/units.json'), load('data/visioncards.json')]);
-  const units = new Map(rows(ui).map(u => [u.id, u]));
+  const units = new Map([...rows(ui), ...await eoUnits()].map(u => [u.id, u])); // with the units only Exvius Offline has
   const vcs = new Map(rows(vi).map(v => [v.id, v]));
   const st = Object.assign({ kind: null, form: null, server: null, res: null, sort: 'added' }, store.get('box.filter', {}));
   const grid = h('div.boxgrid'), count = h('p.status-line', { role: 'status' }), stats = h('div.answers', { role: 'list' });

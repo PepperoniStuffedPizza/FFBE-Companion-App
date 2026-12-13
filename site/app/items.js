@@ -215,6 +215,15 @@ export async function itemView(key) {
 
   /* used for */
   const uses = [];
+  // a ticket or coin is spent on summon banners, not in a shop: on the Exvius Offline side, the offline banners that cost it
+  if (off) {
+    const [usesIdx, bIdx] = await Promise.all([load('data/offline/item-uses.json'), load('data/offline/banners-index.json')]);
+    const banners = usesIdx?.[key] || [];
+    const bArt = id => bIdx?.rows?.[id]?.[bIdx.fields.indexOf('art')] || null;
+    if (banners.length) uses.push(section('usage', `Where to use it (${banners.length})`, 'cyan',
+      why('The Exvius Offline summon banners that take it. Tap one for its pool and rates.'),
+      h('ul.xlist', fold(banners.map(([id, name, n]) => h('li.xrow', h('a.ilink', { href: `#/banner/eo-${id}` }, bArt(id) ? img(bArt(id), '', { w: 86, h: 32, cls: 'bthumb' }) : null, h('span', name)), h('span.xprice', h('b.num', `×${fmt.num(n)}`), ' per summon'))), 10, 'banners'))));
+  }
   if (u.exchangesFor?.length) uses.push(section('buys', `What it buys (${u.exchangesFor.length})`, 'gold',
     h('p.why', 'This is a shop currency. Everything its shop offered, cheapest first. ', h('a', { href: `#/shop/${key}` }, 'Open the shop page')),
     h('ul.xlist', fold([...u.exchangesFor].sort((a, b) => (a.server === b.server ? a.price - b.price : a.server === 'GL' ? -1 : 1)).map(x => h('li.xrow',
@@ -226,7 +235,7 @@ export async function itemView(key) {
   if (u.craftInto?.length) uses.push(section('crafts', `Crafting material for (${u.craftTotal})`, 'green',
     h('div.mats', fold(u.craftInto.map(c => itemLink(R(c.key), c.name, h('b.mat-n', ` ×${c.n}`))), 24, 'recipes'))));
 
-  const nav = [['how', 'How to get'], ['buys', 'Buys'], ['awaken', 'Awaken'], ['crafts', 'Used in'], ['sources', 'Sources']]
+  const nav = [['how', 'How to get'], ['usage', 'Use'], ['buys', 'Buys'], ['awaken', 'Awaken'], ['crafts', 'Used in'], ['sources', 'Sources']]
     .filter(([id]) => [...secs, ...uses].some(s => s.id === id) || id === 'sources');
   if (d.curated && !off) nav.unshift(['get', 'Events']);
   return h('div.page.entity.item-page',

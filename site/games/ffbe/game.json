@@ -1,4 +1,5 @@
 {
+  "sourceIcons": {"_about": "A picture for a How to get card that has no event banner or item icon of its own, by the kind of source (tools/ffbe-chrome.py cuts the game art).", "Treasure chest": "assets/img/kind-chest.webp", "Exploration": "assets/img/kind-explore.webp", "Login reward": "assets/img/kind-login.webp", "Login streak": "assets/img/kind-login.webp", "Shop": "assets/icons/i106200100.webp", "Trust Coin shop": "assets/icons/i106200100.webp"},
   "id": "ffbe",
   "name": "Final Fantasy Brave Exvius",
   "short": "FFBE",

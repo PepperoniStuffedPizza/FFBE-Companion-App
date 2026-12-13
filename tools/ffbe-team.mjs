@@ -281,11 +281,15 @@ async function buildUnits() {
   const ids = Object.keys(idx.rows);
   const F = idx.fields, at = k => F.indexOf(k);
   const all = [];
-  for (const id of ids) {
-    const p = path.join(DATA, 'units', `${id}.json`);
-    if (!(await exists(p))) continue;
-    const d = await readJson(p);
-    const r = idx.rows[id];
+  // the units only Exvius Offline has (data/offline/units), under their eo- id: rated like the rest, offered on that side only.
+  // They came with its v0.2.6 update (10 Dec 2026), which stands in as their release date.
+  const eoDir = path.join(DATA, 'offline', 'units'), eo = [];
+  for (const f of await fs.readdir(eoDir).catch(() => [])) { const d = await readJson(path.join(eoDir, f)); if (!d.shiftOf) eo.push(d); }
+  for (const id of [...ids, ...eo.map(d => d.id)]) {
+    const p = path.join(DATA, 'units', `${id}.json`), own = eo.find(d => d.id === id);
+    if (!own && !(await exists(p))) continue;
+    const d = own || await readJson(p);
+    const r = own ? F.map(k => ({ rarity: d.rarity, maxRarity: d.maxRarity, role: d.roles?.[0] || '', released: '2026-12-10' })[k] ?? '') : idx.rows[id];
     const tiers = tiersFor(r[at('rarity')], r[at('maxRarity')]);
     const forms = [];
     for (const t of tiers) {
@@ -322,10 +326,10 @@ async function buildUnits() {
   //   15 points when the wiki's own role says this is the unit's job (Physical / Magic Attacker, Mage)
   // Chain boosts and stacking skill modifiers are not read, so finishers and chainers are counted alike.
   const pct = key => {
-    const vals = all.map(u => u.forms[u.forms.length - 1][1][key]).filter(v => v > 0).sort((a, b) => a - b);
+    const vals = all.filter(u => !u.id.startsWith('eo-')).map(u => u.forms[u.forms.length - 1][1][key]).filter(v => v > 0).sort((a, b) => a - b);
     return v => (v > 0 ? (vals.filter(x => x <= v).length / vals.length) * 100 : 0);
   };
-  const dates = all.map(u => u.date).filter(Boolean).sort();
+  const dates = all.filter(u => !u.id.startsWith('eo-')).map(u => u.date).filter(Boolean).sort();
   const datePct = d => (d ? (dates.filter(x => x <= d).length / dates.length) * 100 : 35);
   const modP = pct('rawP'), modM = pct('rawM');
   // a form can't be older than its rarity: NV arrived on 20 Aug 2020, 7★ on 29 Mar 2018 (Global)

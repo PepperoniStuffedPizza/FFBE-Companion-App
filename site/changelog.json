@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.30",
+    "date": "2026-12-13",
+    "changes": [
+      "Exvius Offline event details: each event's page on the Exvius Offline side now shows how that app runs it, with its battles, raid rules, score rewards and end dates, beside the original game's battles. From the original app's v1.1.0.",
+      "Exvius Offline's 86 permanent shops have their own pages, with stock, prices, limits and how to earn each shop's currency.",
+      "314 items only Exvius Offline has (raid coins, its tickets, Christmas Thief Xon's trust rewards) have their own pages and turn up in search. Item pages on the Exvius Offline side also say where to use the item.",
+      "Christmas Thief Xon, a unit only Exvius Offline has, has a unit page and an \"Only in Exvius Offline\" row in Units. He is read from save files, shows in My Box, and the Team Builder offers him on the Exvius Offline side only."
+    ]
+  },
+  {
     "version": "1.0.29",
     "date": "2026-12-13",
     "changes": [

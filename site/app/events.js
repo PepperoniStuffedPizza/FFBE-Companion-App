@@ -1,6 +1,6 @@
 // events.js: event banners (Global + Japan) and exchange shops, both linked to the items they give.
 // Data: data/events-index.json + data/events/<key>.json, data/shops.json (built by tools/ffbe-items.mjs).
-import { G, load, rows, h, img, fmt, store, cmp, endless } from './core.js';
+import { G, load, rows, h, img, fmt, store, cmp, endless, banner } from './core.js';
 import { section, why, pill, quick, fold, jumpBar, sourcesBlock, archiveNote, notFound, filterSheet, getCard, plateArt } from './views.js';
 import { itemIndex, itemIcon } from './items.js';
 import * as O from './offline.js';
@@ -31,7 +31,7 @@ export const shopIndex = () => (shopIdxP ??= load('data/shops.json').then(ix => 
 
 // the event's own banner, or a title plate in the game's menu style when the wiki kept no art
 export function bannerImg(src, alt, eager, title, sub) {
-  if (src) return img(src, alt, { w: 640, h: 240, cls: 'ban', eager });
+  if (src) return banner(src, alt, { eager });
   return h('span.ban.ban-ph', { 'aria-hidden': 'true' }, title ? h('span.bp-t', title) : null, sub ? h('span.bp-s', sub) : null);
 }
 /* ---------- "How to get" cards for shops and events, shared by unit, item and vision card pages (both sides) ----------
@@ -45,12 +45,14 @@ export async function shopCards(list) {
   return (list || []).map(x => {
     const s = S.get(x.shop), ev = s?.event ? E.get(s.event) : null, cur = idx.byKey.get(x.shop);
     // an English currency name: the item's, else the shop's, else the label the source gave
-    const curName = [cur?.name, s?.name, x.shopName, x.currencyName].find(n => n && !CJK_RE.test(n)) || cur?.name || x.shopName || 'currency';
+    // (with no currency key, a recorded currency name beats the shop's: the Fragments shop is paid in Lapis)
+    const curName = [cur?.name, s?.name, ...(x.shop ? [x.shopName, x.currencyName] : [x.currencyName, x.shopName])].find(n => n && !CJK_RE.test(n)) || cur?.name || x.shopName || 'currency';
     // a real shop name ("EX Coin Shop", "Fragment Select Exchange") is kept; a currency name gets " shop" added
     const title = x.title || (/(shop|exchange)$/i.test(x.shopName || '') && !CJK_RE.test(x.shopName) ? x.shopName : `${curName} shop`);
-    const href = s ? `#/shop/${x.shop}` : cur ? `#/item/${x.shop}` : null;
-    const curIcon = n => itemIcon(cur || { icon: s?.icon, category: 'Coin & token' }, n);
-    const art = s?.banner ? bannerImg(s.banner, '') : ev && artFor(ev.id, ev.banner) ? bannerImg(artFor(ev.id, ev.banner), '') : plateArt(curIcon(48), title);
+    const href = x.href || (s ? `#/shop/${x.shop}` : cur ? `#/item/${x.shop}` : null);
+    const curIcon = n => itemIcon(cur || { icon: s?.icon || x.currencyIcon, category: 'Coin & token' }, n);
+    // the plate beside the picture names the currency ("Obnixus Drop"), the card's title the shop ("Obnixus Drop Exchange")
+    const art = s?.banner ? bannerImg(s.banner, '') : ev && artFor(ev.id, ev.banner) ? bannerImg(artFor(ev.id, ev.banner), '') : plateArt(curIcon(48), x.plateLabel || curName);
     const unlimited = !x.limit || x.limit >= 1e6;
     return getCard({ tag: x.tag || 'Shop', tone: 'gold', href, art, title,
       badges: [x.server ? pill(serverLabel(x.server), x.server === 'JP' ? 'red' : 'blue') : null],
@@ -59,7 +61,9 @@ export async function shopCards(list) {
       pills: [!x.shop && !x.currencyName ? pill(`${fmt.num(x.price)} · currency not recorded`, 'steel') : h('span.pill.costpill', { 'data-tone': 'gold' }, curIcon(18), h('b', fmt.num(x.price)), ` ${curName}`),
         (x.amount || x.count) > 1 ? pill(`gives ×${fmt.num(x.amount || x.count)}`, 'steel') : null,
         x.limit && !unlimited ? pill(`limit ${fmt.num(x.limit)}${x.resetMonths ? ` per ${x.resetMonths} mo` : ''}`, 'steel') : null],
-      extra: cur ? h('p.get-x', h('a.linkbtn', { href: `#/item/${x.shop}` }, `How to earn ${curName}`)) : null });
+      // the price pill already names the currency, so the button says only "How to earn" (owner, 2026-12-10: the long label
+      // made the card feel cluttered); the full name stays in its tooltip and screen-reader label
+      side: cur || x.currencyPage ? h('a.btn.ghost.xs.get-earn', { href: `#/item/${cur ? x.shop : x.currencyPage}`, title: `How to earn ${curName}`, 'aria-label': `How to earn ${curName}` }, curIcon(18), h('span', 'How to earn')) : null });
   });
 }
 // events that gave or sold an item (an item's g.events), as cards linked to the event page
@@ -171,10 +175,13 @@ export async function eventView(key) {
   });
   const nav = ORDER.filter(x => byKind[x].length).map(x => [`k-${x}`, KIND[x].label]);
   // the fight itself, from the same wiki page (tools/ffbe-team.mjs: data/battles, data/team-events)
-  const fights = fightSections(k, bat, te);
+  // on the Exvius Offline side: the offline app's own battles, raid rules and score rewards for the same event
+  const eo = O.isOffline() ? await O.eventSections(k) : { secs: [], nav: [] };
+  const fights = fightSections(k, bat, te, eo.secs.length > 0);
   return h('div.page.entity',
     archiveNote(), hero, answers,
-    secs.length || fights.nav.length ? jumpBar([...fights.nav, ...nav, ['sources', 'Sources']]) : null,
+    secs.length || fights.nav.length || eo.nav.length ? jumpBar([...eo.nav, ...fights.nav, ...nav, ['sources', 'Sources']]) : null,
+    eo.secs,
     fights.secs,
     secs.length ? h('div.evsecs', secs) : section('none', 'Items', 'steel', h('p.ab-t', 'The wiki page for this event lists no items in a form we can read (often a story event whose rewards are on separate quest pages).')),
     sourcesBlock([{ label: `FFBE Wiki: ${ev.wikiTitle}`, url: ev.url, read: bat || te ? '2026-12-09' : '2026-11-30' }, { label: 'FFBE Wiki: Update Schedule (dates)', url: 'https://exvius.fandom.com/wiki/Update_Schedule', read: '2026-11-30' }],
@@ -183,7 +190,7 @@ export async function eventView(key) {
 
 // Battles (energy, waves, missions and their rewards), bosses (with a link to build a team for them), the wiki's
 // strategy, and the teams players cleared it with. Each part only when the page has it.
-function fightSections(key, bat, te) {
+function fightSections(key, bat, te, besideEo = false) {
   const el = id => G.cfg.elements.find(e => e.id === id) || { id, label: id };
   const reward = ([name, n, kind, id, icon, rar]) => {
     const pic = kind === 'l' ? img(G.cfg.currency.premium.icon, '', { w: 24, h: 24 }) : icon ? img(icon, '', kind === 'u' ? { w: 42, h: 28 } : { w: 24, h: 24, cls: 'ic' }) : null;
@@ -202,7 +209,7 @@ function fightSections(key, bat, te) {
     b.abil.n ? h('span.small.dim', ` · ${b.abil.n} attacks listed`) : null);
   const secs = [], nav = [];
   const add = (id, title, label, tone, ...kids) => { secs.push(section(id, title, tone, ...kids)); nav.push([id, label]); };
-  if (bat?.battles.length) add('ev-battles', 'Battles and missions', 'Battles', 'gold', fold(bat.battles.map(battle), 4, 'battles'));
+  if (bat?.battles.length) add('ev-battles', besideEo ? 'Battles in the original game' : 'Battles and missions', besideEo ? 'Original battles' : 'Battles', 'gold', fold(bat.battles.map(battle), 4, 'battles'));
   if (te?.groups.length) add('ev-bosses', 'Bosses', 'Bosses', 'red', te.groups.map(g => [te.groups.length > 1 ? h('h3.sub', g.label) : null, h('ul.evbosses', g.bosses.map(boss))]),
     h('p', h('a.btn.sm.gold', { href: `#/team?ev=${key}` }, 'Build a team for this event'), ' ', h('span.small.dim', 'attacks, how it fights and what to bring are in the Team Builder')));
   if (bat?.strategy.length) add('ev-strategy', 'Strategy (from the wiki)', 'Strategy', 'cyan', h('ul.evstrat', bat.strategy.map(l => h('li', { class: l.startsWith('  ') ? 'ind' : null }, l.trim()))));
@@ -325,3 +332,50 @@ export async function shopView(key) {
 }
 
 /* ---------- the item page's "Events" section ---------- */
+
+/* ---------- an event page's panels in even rows ----------
+   Each panel used to take its own width (a lone battle 43% of the page, the wiki's lists half, the sources 86%), which left
+   ragged edges and holes (owner, 2026-12-12). Now a row is either one panel over the whole page, or two columns of about
+   the same height: two panels, or a tall one beside two small ones. The order stays, except that a partner moves up to its
+   row. Phones: one column. */
+export function evenPanels(list) {
+  const all = list.flat(Infinity).filter(Boolean);
+  const n = (el, sel) => el.querySelectorAll(sel).length, len = el => el.textContent.length;
+  // a panel's likely height at half width, or 0 when it needs the whole page
+  const half = el => {
+    const id = el.id, more = 50 * n(el, '.more-btn');
+    if (/-battles$/.test(id)) return n(el, '.evbattle') === 1 ? 130 + 53 * n(el, '.evmiss > li') : 0;
+    if (id === 'ev-bosses') { const w = n(el, '.evwave'), b = n(el, '.evboss'); return b <= 6 ? 100 + w * (w > 1 ? 62 : 24) + 66 * b : 0; }
+    if (id === 'ev-strategy') { // by the lines its notes take
+      if (len(el) >= 700) return 0;
+      return [...el.querySelectorAll('li')].reduce((s, li) => s + 7 + 23 * Math.ceil((len(li) - [...li.querySelectorAll('li')].reduce((k, x) => k + len(x), 0)) / 66), 60);
+    }
+    if (id === 'eo-raid') return len(el) < 700 ? 70 + len(el) / 3 : 0;
+    if (id === 'ev-teams') return 90 + 42 * n(el, '.evteams > li:not([hidden])') + more;
+    if (id === 'ev-rewards') return n(el, '.xrow') <= 10 ? 110 + 45 * n(el, '.xrow') : 0;
+    return id.startsWith('k-') && id !== 'k-shop' && id !== 'k-points' ? 90 + 45 * n(el, '.xrow:not([hidden])') + 28 * n(el, '.xrow:not([hidden]) .evctx') + more : 0;
+  };
+  const H = new Map(all.map(el => [el, half(el)])), used = new Set(), starts = new Map();
+  const close = (x, y) => Math.abs(x - y) <= 110 || Math.max(x, y) / Math.min(x, y) <= 1.25;
+  const row = (...cols) => { for (const el of cols.flat()) used.add(el); starts.set(cols.flat().sort((x, y) => all.indexOf(x) - all.indexOf(y))[0], cols); };
+  const battles = all.filter(el => /-battles$/.test(el.id) && H.get(el));
+  if (battles.length === 2) row([battles[0]], [battles[1]]); // the offline app's battle beside the original's
+  for (const a of all) {
+    if (!H.get(a) || used.has(a)) continue;
+    const rest = all.filter(x => x !== a && H.get(x) && !used.has(x)), ha = H.get(a);
+    const b = rest.find(x => close(ha, H.get(x)));
+    if (b) { row([a], [b]); continue; }
+    trio: for (const x of rest) for (const y of rest) {
+      if (x === y) continue;
+      if (all.indexOf(x) < all.indexOf(y) && close(ha, H.get(x) + H.get(y) + 12)) { row([a], [x, y]); break trio; }
+      if (close(H.get(x), ha + H.get(y) + 12)) { row([a, y], [x]); break trio; }
+    }
+  }
+  const rows = [], col = els => (els.length > 1 ? h('div.evstack', els) : els[0]);
+  for (const el of all) {
+    if (starts.has(el)) rows.push(h('div.ban-row', starts.get(el).map(col)));
+    else if (!used.has(el)) { el.classList.add('wide'); rows.push(el); }
+  }
+  const at = new Map(rows.flatMap(r => (r.matches('.ban-row') ? [...r.querySelectorAll('.sec')] : [r])).map((el, i) => [el.id, i]));
+  return { rows, order: nav => [...nav].sort((a, b) => (at.get(a[0]) ?? 99) - (at.get(b[0]) ?? 99)) };
+}

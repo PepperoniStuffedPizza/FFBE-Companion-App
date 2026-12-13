@@ -26,6 +26,8 @@ export async function bootGame() {
   return G;
 }
 
+// a unit's file: units only Exvius Offline has (id eo-<id>) keep theirs apart, in the same layout
+export const unitFile = id => (String(id).startsWith('eo-') ? `data/offline/units/${String(id).slice(3)}.json` : `data/units/${id}.json`);
 export const asset = p => (p ? G.base + p : '');
 
 // this build's version and build number (site/version.json, written by tools/release.mjs)
@@ -90,10 +92,48 @@ function append(el, kids) {
   }
 }
 
+export function onInput(el, fn, ms = 120) {
+  let t;
+  el.addEventListener('input', () => { clearTimeout(t); t = setTimeout(fn, ms); });
+}
+// replaceChildren prints null, false and nested lists as text: put() flattens and drops empties
+export const put = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== ''));
+
 export function img(src, alt = '', o = {}) {
   return h('img', { src: asset(src), alt, loading: o.eager ? 'eager' : 'lazy', decoding: 'async',
     width: o.w, height: o.h, class: o.cls, fetchpriority: o.priority });
 }
+
+/* ---------- banner art: every event, shop and summon banner goes through here ----------
+   The game's banner files have an empty, see-through edge that differs from file to file, so a banner never lined up with
+   the boxes around it (owner, 2026-12-12). data/art-box.json (tools/<game>-art-box.py) says where the picture sits in each
+   file, and the image is zoomed to exactly that part: in lists inside an 8:3 frame, elsewhere (--ar) at its own shape.
+   Without the table, or for a file it doesn't know, the image shows as it is. */
+let boxT, boxP;
+export const artBoxes = () => (boxP ??= load('data/art-box.json').then(t => (boxT = t)));
+const FRAME = 8 / 3;
+// the transform and clip that make the box [l, t, r, b] of a w x h picture fill a frame of the given shape (width 1)
+function zoomTo([w, hh, l, t, r, b], shape) {
+  const H = 1 / shape, k = Math.min(1 / w, H / hh), x0 = (1 - w * k) / 2, y0 = (H - hh * k) / 2; // object-fit: contain
+  const s = Math.min(1 / ((r - l) * k), H / ((b - t) * k)), hw = .5 / s, hv = H / 2 / s;
+  const cx = Math.min(1 - hw, Math.max(hw, x0 + (l + r) / 2 * k)), cy = Math.min(H - hv, Math.max(hv, y0 + (t + b) / 2 * k));
+  const p = v => +(v * 100).toFixed(3) + '%';
+  return [`translate(${p(-s * (cx - .5))}, ${p(-s * (cy - H / 2) / H)}) scale(${+s.toFixed(5)})`,
+    `inset(${p((cy - hv) / H)} ${p(1 - cx - hw)} ${p(1 - (cy + hv) / H)} ${p(cx - hw)} round 3px)`];
+}
+export function banner(src, alt = '', o = {}) {
+  const el = img(src, alt, { w: 640, h: 240, cls: 'ban', ...o });
+  const fit = () => {
+    const m = /^assets\/(.+)\/([^/]+?)(?:\.webp)?$/.exec(src || ''), box = m && boxT?.boxes[boxT.files[m[1]]?.[m[2]]];
+    if (!box) return;
+    const own = (box[4] - box[2]) / (box[5] - box[3]), [t, c] = zoomTo(box, FRAME), [to, co] = zoomTo(box, own);
+    for (const [k, v] of [['--t', t], ['--c', c], ['--to', to], ['--co', co], ['--ar', own.toFixed(4)]]) el.style.setProperty(k, v);
+    el.classList.add('fit');
+  };
+  if (boxT) fit(); else artBoxes().then(fit);
+  return el;
+}
+
 
 // Numbers inside prose are bolded in the accent colour, as the reference site does.
 export function rich(text) {

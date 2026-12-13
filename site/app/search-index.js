@@ -11,7 +11,7 @@ const srv = s => (s === 'JP' ? 'jp japan' : 'global');
 // Stored by column (smaller than rows once compressed): t = [[type, how many]...] in order (results tie-break by that
 // order), then id, name, icon (the entry's id inside its icon path written as *), words (one string) and cat (an
 // item's category, '' for the rest).
-export function packEntries({ ui, ii, bi, ev, vi, ei }) {
+export function packEntries({ ui, ii, bi, ev, vi, ei, eu, eoi }) {
   const tags = ui?.kitTags || [], shift = ui?.shiftOf || {}, copies = new Set(ui?.copies || []);
   return [
     ...rows(vi).map(v => ['Vision Card', v.id, v.name, v.icon, ['vision card vc', v.acquisition, v.top, srv(v.server)]]),
@@ -22,9 +22,14 @@ export function packEntries({ ui, ii, bi, ev, vi, ei }) {
     ...rows(ui).filter(u => !shift[u.id] && !copies.has(u.id)).map(u => {
       const kit = (u.kit || []).map(i => tags[i] || '');
       return ['Unit', u.id, u.name, u.icon, [u.role, u.rarity, u.maxRarity, u.origin, ui.gameWords?.[u.origin], ...(u.elements || []), ...(u.tags || []),
+        ...kit.filter(t => t.startsWith('cat|')).map(t => t.slice(4)),
         ...kit.filter(t => t.startsWith('magic|') || t.startsWith('trait|')).map(t => t.split('|')[1]),
         ...kit.filter(t => t.startsWith('magic|')).map(t => t.slice(6).replace(/ Magic$/, ' Mage'))]];
     }),
+    // units only the Exvius Offline fan project has (Christmas Thief Xon): their own page, #/unit/eo-<id>
+    ...rows(eu).map(u => ['Unit', `eo-${u.id}`, u.name, u.icon, [u.role, u.rarity, ...(u.tags || []), 'exvius offline', 'offline only']]),
+    // items only Exvius Offline has (raid coins, its tickets, Christmas Thief Xon's trust rewards): #/item/eo-<key>
+    ...rows(eoi).map(i => [i.kind === 'equipment' ? 'Equipment' : i.kind === 'materia' ? 'Materia' : 'Item', i.id, i.name, i.icon, ['exvius offline', 'offline only', i.kind]]),
     ...rows(ii).map(i => [i.kind === 'equip' ? 'Equipment' : i.kind === 'materia' ? 'Materia' : 'Item', i.id, i.name, i.icon, [i.category, i.type, srv(i.server)], i.category || i.type]),
     ...rows(bi).filter(b => b.units).map(b => ['Banner', b.id, b.name, '', [srv(b.server), b.date.slice(0, 4), 'summon banner']]),
     ...rows(ev).map(e => ['Event', e.id, e.title, '', [e.type, srv(e.server), (e.start || '').slice(0, 4)]]),

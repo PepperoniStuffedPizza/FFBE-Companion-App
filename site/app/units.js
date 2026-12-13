@@ -1,7 +1,7 @@
 // units.js: every unit (Global + Japan) and the summon banner history.
 // Data: data/units.json + data/units/<id>.json, data/summons-index.json + data/summons/<key>.json
 // (built by tools/ffbe-units.mjs). Hand-written pages (data/curated-units/, data/banners.json) take over when present.
-import { G, load, rows, h, img, rich, fmt, odds, store, asset, cmp, endless } from './core.js';
+import { G, load, rows, h, img, rich, fmt, odds, store, asset, cmp, endless, unitFile } from './core.js';
 import * as V from './views.js';
 import { section, why, pill, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, notFound, remember, oddsCalc, statsBlock, filterSheet, getCard, plateArt } from './views.js';
 import { itemIcon } from './items.js';
@@ -11,22 +11,26 @@ import { shopCards } from './events.js';
 
 const cfg = () => G.cfg;
 const srv = s => (s === 'JP' ? 'Japan' : 'Global');
-const srvPill = s => pill(srv(s), s === 'JP' ? 'red' : 'blue');
+const srvPill = s => (s === 'EO' ? pill('Only in Exvius Offline', 'violet') : pill(srv(s), s === 'JP' ? 'red' : 'blue'));
 
 let unitIdxP, bannerIdxP;
 // kit tags (tools/ffbe-kit.mjs) come as numbers into the index's kitTags list ("group|value"): turned back into text here.
 // Brave Shift forms (ix.shiftOf: shift id -> its unit) stay in byId and keep their pages, but lists use `listed`, which
 // leaves them out: a unit appears once, and its page's Normal / Brave Shift switch shows the other side.
-export const unitIndex = () => (unitIdxP ??= load('data/units.json').then(ix => {
+// byId also has the units only Exvius Offline has (id eo-<id>), so favourites, recently viewed and My Box know them.
+export const unitIndex = () => (unitIdxP ??= Promise.all([load('data/units.json'), eoUnits()]).then(([ix, eo]) => {
   const K = ix.kitTags || [];
   const list = rows(ix);
   for (const u of list) { u.kit = (u.kit || []).map(i => K[i]).filter(Boolean); u.shiftOf = ix.shiftOf?.[u.id] || null; }
   // copies: story copies of units (guests in battles, ids 70000xxxx / 800xxxxxx), each with a real unit of the same name:
   // out of the lists, the search, My Box and the Team Builder; their pages stay. gameWords: other names players use for a game
   const copies = new Set(ix.copies || []);
-  return { list, copies, listed: list.filter(u => !u.shiftOf && !copies.has(u.id)), byId: new Map(list.map(u => [u.id, u])), shiftOf: ix.shiftOf || {}, gameWords: ix.gameWords || {},
+  return { list, copies, listed: list.filter(u => !u.shiftOf && !copies.has(u.id)), byId: new Map([...list, ...eo].map(u => [u.id, u])), shiftOf: ix.shiftOf || {}, gameWords: ix.gameWords || {},
     cats: new Set(K.filter(t => t.startsWith('cat|')).map(t => t.slice(4))) };
 }));
+
+// the units only Exvius Offline has (Christmas Thief Xon), as rows like units.json's
+export const eoUnits = () => load('data/offline/units-index.json').then(ix => rows(ix).map(u => ({ ...u, id: `eo-${u.id}`, elements: [], kit: [], released: '', releasedJp: '', limited: false, shiftOf: null })));
 
 /* ---------- kit tags: the groups the Units list filters by, and links that open it filtered ---------- */
 // [key in the address and in "group|value", label]; 'element' is the unit's damage elements (its own index field)
@@ -346,6 +350,7 @@ export async function unitsView(_, params) {
     h('h1.page-title', 'Units'),
     why((off ? 'Every unit, with how to get it in Exvius Offline: its summon pools, free claims, shops and rewards. EO marks units the offline app gives out.' : 'Every unit on Global and Japan (summonable, story and event units). Open one for its banners and odds, any shop that sold it, its kit and what it takes to awaken.')
       + ' Each unit is listed once: its Brave Shift form is on its page. The icons under a name are the elements it deals damage with.'),
+    off ? await O.offlineOnlyUnits() : null,
     h('div.fbar.fs-bar', input, fs.button, sort), fs.bar, count, grid, sentinel);
 }
 
@@ -362,9 +367,12 @@ export async function unitView(id, q = new URLSearchParams()) {
     history.replaceState(null, '', `#/unit/${base}?${nq}`);
     return unitView(base, nq);
   }
-  if (byId.get(id)?.curated && !O.isOffline()) return V.unitView(id); // hand-written page (official view)
-  const [u, banners, artMap] = await Promise.all([load(`data/units/${id}.json`), bannerIndex(), summonArt()]);
+  // eo-<id>: a unit only Exvius Offline has (its page is always on the offline side)
+  const eo = String(id).startsWith('eo-'), off = eo || O.isOffline();
+  if (byId.get(id)?.curated && !off) return V.unitView(id); // hand-written page (official view)
+  const [u, banners, artMap] = await Promise.all([load(unitFile(id)), bannerIndex(), summonArt()]);
   if (!u) return notFound('unit');
+  if (eo && u.shiftOf && !q.has('shift')) { history.replaceState(null, '', `#/unit/${u.shiftOf}?shift=1`); return unitView(u.shiftOf, new URLSearchParams('shift=1')); }
   remember(`unit:${id}`);
   const s = cfg().summon;
   const bRow = k => banners.find(b => b.id === k);
@@ -376,7 +384,7 @@ export async function unitView(id, q = new URLSearchParams()) {
      The switch drives the sprite, the form's stats (with EX steps on NV forms), its LB, and which abilities are learned.
      Units with a Brave Shift form get a Normal / Brave Shift row too: both pages show both sides. */
   const partnerId = u.shift || u.shiftOf || null;
-  const partner = partnerId ? await load(`data/units/${partnerId}.json`) : null;
+  const partner = partnerId ? await load(unitFile(partnerId)) : null;
   const sides = partner ? (u.shiftOf ? { normal: partner, shift: u } : { normal: u, shift: partner }) : { normal: u };
   let side = !partner ? 'normal' : q.get('shift') === '1' ? 'shift' : q.get('shift') === '0' ? 'normal' : u.shiftOf ? 'shift' : 'normal';
   const W = () => sides[side]; // the unit whose forms are on show
@@ -488,7 +496,7 @@ export async function unitView(id, q = new URLSearchParams()) {
   const hero = h('header.hero', { style: { '--el': 'var(--el-dark)' } },
     h('div.hero-stage', h('div.hero-glow', { 'aria-hidden': 'true' }), formArt),
     h('div.hero-info',
-      h('p.eyebrow', [u.number ? `Unit #${u.number}` : null, u.origin].filter(Boolean).join(' · ')),
+      h('p.eyebrow', [u.number ? `Unit #${u.number}` : eo ? 'Exvius Offline unit' : null, u.origin].filter(Boolean).join(' · ')),
       h('h1.name', u.name),
       u.nameJp ? h('p.dim', { lang: 'ja' }, u.nameJp) : null,
       h('div.chips.static',
@@ -501,7 +509,7 @@ export async function unitView(id, q = new URLSearchParams()) {
         u.kit.elements.map(e => kitLink('element', e)),
         Object.entries(u.kit.magic).map(([s, n]) => kitLink('magic', `${s} Magic`, n ? `Lv ${n}` : null))) : null,
       formSw,
-      h('p.dim', [u.released.GL ? `Global release ${fmt.date(u.released.GL)}` : null, u.released.JP ? `Japan release ${fmt.date(u.released.JP)}` : null].filter(Boolean).join(' · ') || 'No dated release recorded'),
+      h('p.dim', [u.released.GL ? `Global release ${fmt.date(u.released.GL)}` : null, u.released.JP ? `Japan release ${fmt.date(u.released.JP)}` : null].filter(Boolean).join(' · ') || (eo ? 'Added by the Exvius Offline fan project: not in the original game' : 'No dated release recorded')),
       // a Brave Shift form arrives with its normal form (its dates are that form's)
       u.shiftOf ? h('p.dim', 'Brave Shift form of ', h('a', { href: `#/unit/${u.shiftOf}` }, byId.get(u.shiftOf)?.name || 'its normal form'), ': it comes with that unit, so the dates are its release.') : null,
       boxButton('unit', { id, name: u.name, icon: u.icon, rarity: u.rarity, maxRarity: u.maxRarity })),
@@ -601,11 +609,14 @@ export async function unitView(id, q = new URLSearchParams()) {
   const equip = u.equip.length ? section('equip', 'Equipment', 'steel', h('div.kt-chips', u.equip.map(e => kitLink('equip', e))),
     h('p.fine', 'Tap a type for every unit that can equip it.')) : null;
 
-  const nav = [...(O.isOffline() ? [['eo-get', 'How to get'], ['eo-odds', 'Odds']] : [['get', 'How to get'], p ? ['odds', 'Odds'] : null]), ['kit', 'Kit'], formSec ? ['form', 'Form'] : null, enh ? ['enhance', 'Enhance'] : null, latent ? ['latent', 'Latent'] : null, stats ? ['stats', 'Stats'] : null, trust ? ['trust', 'Trust'] : null, awaken ? ['awaken', 'Awaken'] : null, ['sources', 'Sources']].filter(Boolean);
+  // the Exvius Offline side: How to get, and odds only for a unit its banners feature (the bar had a dead Odds link otherwise)
+  const ways = eo ? (u.from || []).map(x => ['Event', x.name, x.how.join(' · ')]) : null; // how the offline app gives out its own units
+  const eoSec = off ? h('div', await O.unitSection(id, u.name, ways)) : null, hasEo = x => eoSec?.querySelector(`#${x}`);
+  const nav = [...(eoSec ? [hasEo('eo-get') ? ['eo-get', 'How to get'] : null, hasEo('eo-odds') ? ['eo-odds', 'Odds'] : null] : [['get', 'How to get'], p ? ['odds', 'Odds'] : null]), ['kit', 'Kit'], formSec ? ['form', 'Form'] : null, enh ? ['enhance', 'Enhance'] : null, latent ? ['latent', 'Latent'] : null, stats ? ['stats', 'Stats'] : null, trust ? ['trust', 'Trust'] : null, awaken ? ['awaken', 'Awaken'] : null, ['sources', 'Sources']].filter(Boolean);
   return h('div.page.entity',
-    archiveNote(), hero, O.isOffline() ? await O.unitQuick(id) : answers, jumpBar(nav),
-    h('div.cols', h('div.col-main', O.isOffline() ? await O.unitSection(id, u.name) : null, O.isOffline() ? null : howTo, O.isOffline() ? null : oddsSec, kit, enh, latent), h('aside.col-side', formSec, stats, trust, awaken, equip)),
-    h('div.cols-end', sourcesBlock(u.sources, 'Kit, stats and materials come from the game data; release dates from the wiki\'s Update Schedule; rates from the wiki\'s summon history.')));
+    archiveNote(), hero, off ? await O.unitQuick(id, ways) : answers, jumpBar(nav),
+    h('div.cols', h('div.col-main', eoSec ? [...eoSec.childNodes] : null, off ? null : howTo, off ? null : oddsSec, kit, enh, latent), h('aside.col-side', formSec, stats, trust, awaken, equip)),
+    h('div.cols-end', sourcesBlock(u.sources, eo ? 'From the fan project Exvius Offline by Elvlin: its own numbers. Abilities shared with the original game\'s units are worded from the game data.' : 'Kit, stats and materials come from the game data; release dates from the wiki\'s Update Schedule; rates from the wiki\'s summon history.')));
 }
 
 /* =========================================================

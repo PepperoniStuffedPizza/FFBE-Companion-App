@@ -55,48 +55,55 @@ function hitTimeline(name, ch) {
 }
 
 /* ---------- odds calculator: used on unit and banner pages ---------- */
-function oddsCalc(p, who) {
-  const s = cfg().summon, cur = cfg().currency.premium;
-  const multi = s.multi;
-  let n = store.get('calc.pulls', multi.pulls);
+function lapisPlan() {
+  const { multi, pityNote } = cfg().summon, cur = cfg().currency.premium;
+  return { max: Infinity, jump: multi.pulls, uses: multi.label + 's', head: cur.name, note: `${multi.note}${pityNote ? ' ' + pityNote : ''}`,
+    at(n) { const m = Math.ceil(n / multi.pulls); return { n: fmt.num(m), cost: fmt.num(m * multi.cost), say: [`As ${multi.label}s that is ${m} × ${fmt.num(multi.cost)} = `, h('b.num', fmt.num(m * multi.cost)), ` ${cur.name}.`] }; } };
+}
+function oddsCalc(p, who, o = {}) {
+  const s = cfg().summon, plan = o.plan || lapisPlan(), top = Math.min(400, plan.max);
+  let n = Math.min(store.get('calc.pulls', s.multi.pulls), top);
+  if (plan.once) n = top; // one purchase is all there is: its pulls come together
   const big = h('div.hero-num');
   const sub = h('p.calc-sub');
   const meterFill = h('div.meter-fill');
   const meter = h('div.meter', { role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100 }, meterFill);
   const out = h('output.calc-n', { for: 'calc-range' });
-  const range = h('input#calc-range', { type: 'range', min: 1, max: 400, value: n, 'aria-label': 'Number of pulls' });
+  const range = h('input#calc-range', { type: 'range', min: 1, max: top, value: n, 'aria-label': 'Number of pulls' });
   const draw = () => {
     const c = odds.atLeastOne(p, n);
-    const multis = Math.ceil(n / multi.pulls);
     big.textContent = fmt.pct(c);
     out.textContent = `${n} ${s.pullNoun}${n === 1 ? '' : 's'}`;
     meterFill.style.width = `${c * 100}%`;
     meter.setAttribute('aria-valuenow', (c * 100).toFixed(1));
     meter.title = `${fmt.pct(c)} chance of at least one ${who} in ${n} pulls`;
     sub.replaceChildren(
-      'Chance of at least one ', h('b', who), ` in ${n} pulls. Expected copies: `, h('b.num', (n * p).toFixed(2)),
-      `. As ${multi.label}s that is ${multis} × ${fmt.num(multi.cost)} = `, h('b.num', fmt.num(multis * multi.cost)), ` ${cur.name}.`);
-    store.set('calc.pulls', n);
+      'Chance of at least one ', h('b', who), ` in ${n} pull${n === 1 ? '' : 's'}. Expected copies: `, h('b.num', (n * p).toFixed(2)), '. ', ...plan.at(n).say);
   };
-  range.addEventListener('input', () => { n = +range.value; draw(); });
-  const step = d => h('button.btn.sm', { type: 'button', onclick() { n = Math.min(400, Math.max(1, n + d)); range.value = n; draw(); } },
-    d > 0 ? `+${d}` : `${d}`);
+  const set = k => { n = Math.min(top, Math.max(1, k)); range.value = n; draw(); store.set('calc.pulls', n); };
+  range.addEventListener('input', () => set(+range.value));
+  const step = d => h('button.btn.sm', { type: 'button', onclick() { set(n + d); } }, d > 0 ? `+${d}` : `${d}`);
 
-  const goals = [0.25, 0.5, 0.75, 0.9, 0.95, 0.99];
-  const table = h('table.tbl.goals', h('caption.sr', `Pulls needed for ${who} at ${fmt.pct(p)} per pull`),
-    h('thead', h('tr', h('th', { scope: 'col' }, 'To reach'), h('th', { scope: 'col' }, 'Pulls'), h('th', { scope: 'col' }, multi.label + 's'), h('th', { scope: 'col' }, cur.name))),
-    h('tbody', goals.map(q => {
-      const pulls = odds.pullsFor(p, q), m = Math.ceil(pulls / multi.pulls);
-      return h('tr', h('th', { scope: 'row' }, fmt.pct(q, 0)), h('td', fmt.num(pulls)), h('td', m), h('td', fmt.num(m * multi.cost)));
-    })));
+  const th = t => h('th', { scope: 'col' }, t);
+  const line = (first, pulls, at, last) => h('tr', h('th', { scope: 'row' }, first), h('td', fmt.num(pulls)), plan.uses && !plan.stages ? h('td', at.n) : null, plan.head ? h('td', at.cost) : null, last ? h('td', last) : null);
+  const table = plan.stages
+    ? h('table.tbl.goals', h('caption.sr', `Chance of ${who} at ${fmt.pct(p)} per pull`),
+      h('thead', h('tr', th(plan.stageHead), th('Pulls'), plan.head ? th(plan.head) : null, th('Chance'))),
+      h('tbody', plan.stages.map(([label, k]) => line(label, k, plan.at(k), fmt.pct(odds.atLeastOne(p, k))))))
+    : h('table.tbl.goals', h('caption.sr', `Pulls needed for ${who} at ${fmt.pct(p)} per pull`),
+      h('thead', h('tr', th('To reach'), th('Pulls'), plan.uses ? th(plan.uses) : null, plan.head ? th(plan.head) : null)),
+      h('tbody', [0.25, 0.5, 0.75, 0.9, 0.95, 0.99].map(q => {
+        const pulls = p >= 1 ? 1 : odds.pullsFor(p, q);
+        return pulls > plan.max ? h('tr', h('th', { scope: 'row' }, fmt.pct(q, 0)), h('td.dim', { colspan: 1 + !!plan.uses + !!plan.head }, 'over its limit')) : line(fmt.pct(q, 0), pulls, plan.at(pulls));
+      })));
   draw();
   return h('div.calc',
-    h('div.calc-top',
+    h('div.calc-main', h('div.calc-top',
       h('div.calc-fig', big, h('span.calc-lab', 'chance in')),
-      h('div.calc-ctl', out, range, h('div.calc-steps', step(-multi.pulls), step(-1), step(1), step(multi.pulls)))),
-    meter, sub,
-    h('details.goals-wrap', { open: true }, h('summary', 'Pulls needed for each chance'), table),
-    h('p.fine', `Each pull is independent at ${fmt.pct(p)}. ${multi.note}${s.pityNote ? ' ' + s.pityNote : ''}`));
+      h('div.calc-ctl', out, top > 1 && !plan.once ? [range, h('div.calc-steps', step(-plan.jump), step(-1), step(1), step(plan.jump))] : null)),
+    meter, sub),
+    h('details.goals-wrap', { open: true }, h('summary', plan.stages ? 'Your chance as you go' : 'Pulls needed for each chance'), table),
+    h('p.fine', `Each pull is independent at ${fmt.pct(p)}. ${plan.note}`));
 }
 
 /* ---------- small cards ---------- */
@@ -671,7 +678,7 @@ function filterSheet(sectionsIn, st, onChange, total, o = {}) {
    A label plate saying what kind of source it is (Summon, Shop, Event, Reward…) with server or limit pills, the picture
    (a banner; else a plate with the currency, unit or item icon and a name), the name linking to its page, one line of
    details, the numbers as pills, and an optional note. Cards sit in .gets lists, grouped under small headings. */
-function getCard({ tag, tone = 'steel', badges = [], href, art, title, meta, pills = [], note, extra }) {
+function getCard({ tag, tone = 'steel', badges = [], href, art, title, meta, pills = [], note, extra, side }) {
   return h('li.get',
     h('div.get-head', h('span.mtag', { 'data-tone': tone }, h('span', tag)), ...badges.filter(Boolean)),
     art ? (href ? h('a.get-art', { href, 'aria-hidden': 'true', tabindex: '-1' }, art) : h('div.get-art', art)) : null,
@@ -680,14 +687,45 @@ function getCard({ tag, tone = 'steel', badges = [], href, art, title, meta, pil
       meta ? h('p.get-m', meta) : null,
       pills.filter(Boolean).length ? h('div.pills', pills.filter(Boolean)) : null,
       note ? h('p.basis', note) : null,
-      extra || null));
+      extra || null),
+    // an action beside the text ("How to earn"): its own column on wide item pages, under the text elsewhere
+    side ? h('div.get-side', side) : null);
 }
 // the picture when there is no banner: an icon and a name on the card's plate
-const plateArt = (icon, label) => h('span.ban.ban-ph.curplate', icon || null, h('span.bp-s', label));
+const plateArt = (icon, label) => h('span.ban.ban-ph.curplate', icon || null, h('span.bp-s', { title: label }, label));
+// two sections side by side (How to get beside What it is for, owner 2026-12-11) only when their natural widths fit the
+// row, allowing them to give up 12% between them; otherwise one under the other. CSS can't compare two boxes' natural
+// widths, so this measures them whenever the pair changes size (fonts loading, a resize), in the next frame: a shared
+// ResizeObserver, no work on scroll. Each check measures from the unpaired state, so the answer is stable.
+const PAIRABLE = '.sec:has(> .htg-cards):not(:has(> :not(.sh, .why, .htg-cards)))';
+let pairObs;
+function fitPair(el) {
+  const w = el.clientWidth;
+  if (!w || !el.isConnected) return;
+  const secs = [...el.children];
+  el.classList.remove('paired');
+  if (secs.length < 2 || !matchMedia('(min-width: 760px)').matches || !secs.every(s => s.matches(PAIRABLE))) return;
+  const natural = secs.map(s => {
+    const was = [s.style.width, s.style.maxWidth];
+    s.style.maxWidth = 'none'; s.style.width = 'max-content';
+    const x = s.getBoundingClientRect().width;
+    [s.style.width, s.style.maxWidth] = was;
+    return x;
+  });
+  el.classList.toggle('paired', natural.reduce((a, b) => a + b, 12) <= w * 1.12);
+}
+function secPair(...secs) {
+  const el = h('div.sec-pair', secs);
+  (pairObs ??= new ResizeObserver(es => es.forEach(e => {
+    const t = e.target;
+    if (!t.dataset.queued) { t.dataset.queued = 1; requestAnimationFrame(() => { delete t.dataset.queued; fitPair(t); }); }
+  }))).observe(el);
+  return el;
+}
 // a group of cards under a small heading (the first group of a section may have none)
 function getGroup(title, cards, n = 6, noun = 'more') {
   const list = (cards || []).filter(Boolean);
-  return list.length ? h('div.htg-grp', title ? h('h3.sub.htg-h', title) : null, h('ul.gets', fold(list, n, noun))) : null;
+  return list.length ? h('div.htg-grp.htg-cards', title ? h('h3.sub.htg-h', title) : null, h('ul.gets', fold(list, n, noun))) : null;
 }
 
-export { section, why, pill, mtag, inferred, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, remember, unitTile, oddsCalc, statsBlock, filterSheet, getCard, plateArt, getGroup };
+export { section, why, pill, mtag, inferred, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, remember, unitTile, oddsCalc, statsBlock, filterSheet, getCard, plateArt, getGroup, secPair };
