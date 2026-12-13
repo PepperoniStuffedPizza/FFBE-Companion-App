@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.33",
+    "date": "2026-12-13",
+    "changes": [
+      "Team Builder party cards on a computer or tablet are now as narrow as on a phone (at most 130 px each, centred) instead of stretching across the screen."
+    ]
+  },
+  {
     "version": "1.0.32",
     "date": "2026-12-13",
     "changes": [

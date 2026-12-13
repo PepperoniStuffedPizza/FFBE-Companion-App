@@ -1193,8 +1193,10 @@ dialog.boxdlg::backdrop { background: rgba(2, 4, 14, .7); }
 .ts-sub { color: var(--dim); font-size: 14px; }
 
 /* the party floor: 3 + 3 on phones, one row of six on wide screens */
-.tfloor { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
-@media (min-width: 900px) { .tfloor { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+/* cards no wider than 130px (about a phone's), centred: on a wide screen they stayed as narrow as their contents
+   instead of stretching (feedback 2026-12-13: "the ones on top are wide") */
+.tfloor { display: grid; grid-template-columns: repeat(3, minmax(0, 130px)); justify-content: center; gap: 8px; margin-bottom: 12px; }
+@media (min-width: 900px) { .tfloor { grid-template-columns: repeat(6, minmax(0, 130px)); } }
 .tslot { --tone: var(--steel-2); position: relative; display: grid; justify-items: center; align-content: start; gap: 3px; min-width: 0; min-height: 168px;
   padding: 6px 4px 8px; border-radius: 10px; cursor: pointer; text-align: center; color: var(--text); font: inherit;
   background: radial-gradient(70% 40% at 50% 62%, color-mix(in srgb, var(--tone) 30%, transparent), transparent 70%), linear-gradient(var(--win-1), var(--win-3));
