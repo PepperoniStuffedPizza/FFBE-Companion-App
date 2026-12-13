@@ -12,15 +12,16 @@ const srv = s => (s === 'JP' ? 'jp japan' : 'global');
 // order), then id, name, icon (the entry's id inside its icon path written as *), words (one string) and cat (an
 // item's category, '' for the rest).
 export function packEntries({ ui, ii, bi, ev, vi, ei }) {
-  const tags = ui?.kitTags || [], shift = ui?.shiftOf || {};
+  const tags = ui?.kitTags || [], shift = ui?.shiftOf || {}, copies = new Set(ui?.copies || []);
   return [
     ...rows(vi).map(v => ['Vision Card', v.id, v.name, v.icon, ['vision card vc', v.acquisition, v.top, srv(v.server)]]),
     ...rows(ei).map(e => ['Esper', e.id, e.name, e.thumb, ['esper', e.role, e.location]]),
     // each unit once: a Brave Shift form is on its unit's page. Kit tags ("group|value") add magic types and abilities;
     // a magic tag says "Blue Magic" (the game's wording) and also answers to "Blue Mage", the way players say it
-    ...rows(ui).filter(u => !shift[u.id]).map(u => {
+    // story copies (ui.copies) are left out: each has a real unit of the same name
+    ...rows(ui).filter(u => !shift[u.id] && !copies.has(u.id)).map(u => {
       const kit = (u.kit || []).map(i => tags[i] || '');
-      return ['Unit', u.id, u.name, u.icon, [u.role, u.rarity, u.maxRarity, u.origin, ...(u.elements || []), ...(u.tags || []),
+      return ['Unit', u.id, u.name, u.icon, [u.role, u.rarity, u.maxRarity, u.origin, ui.gameWords?.[u.origin], ...(u.elements || []), ...(u.tags || []),
         ...kit.filter(t => t.startsWith('magic|') || t.startsWith('trait|')).map(t => t.split('|')[1]),
         ...kit.filter(t => t.startsWith('magic|')).map(t => t.slice(6).replace(/ Magic$/, ' Mage'))]];
     }),

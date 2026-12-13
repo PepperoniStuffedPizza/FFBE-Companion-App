@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.29",
+    "date": "2026-12-13",
+    "changes": [
+      "Exvius Offline v0.2.6 (data r49): its new summons, events and shops, with their pictures. From the original app's v1.1.0.",
+      "Every unit now has its game (79 games; 407 units had none) and the game's own categories (81, such as Royal Arms or CW - Fire), on its page under Tags and as a filter in Units. Search also finds games by other names (FF7, FF16…). The Team Builder's leader skill checks categories instead of saying \"Can't tell\".",
+      "Units listed twice are gone: a Brave Shift form now always joins its unit (29 more pairs), and the 105 story copies (guests in battles, such as the 12 Pyro Glacial Lasswells) are left out of the lists, search, My Box and the Team Builder. Their pages stay. 1,410 units listed become 1,276."
+    ]
+  },
+  {
     "version": "1.0.28",
     "date": "2026-12-13",
     "changes": [

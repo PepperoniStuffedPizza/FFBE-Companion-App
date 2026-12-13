@@ -272,8 +272,8 @@ export async function boxView(id, params) {
 
   /* add: search units and vision cards by name */
   const sugg = h('ul.suggest', { role: 'listbox', hidden: true });
-  // add a unit once: its Brave Shift form isn't a separate unit you own (ui.shiftOf)
-  const entriesAll = [...[...units.values()].filter(u => !ui.shiftOf?.[u.id]).map(u => ({ type: 'Unit', id: u.id, name: u.name, icon: u.icon, words: [u.rarity, u.maxRarity, u.origin, ...(u.tags || [])] })),
+  // add a unit once: its Brave Shift form isn't a separate unit you own (ui.shiftOf), and story copies aren't units (ui.copies, a list)
+  const entriesAll = [...[...units.values()].filter(u => !ui.shiftOf?.[u.id] && !ui.copies?.includes(u.id)).map(u => ({ type: 'Unit', id: u.id, name: u.name, icon: u.icon, words: [u.rarity, u.maxRarity, u.origin, ...(u.tags || [])] })),
     ...[...vcs.values()].map(v => ({ type: 'Vision Card', id: v.id, name: v.name, icon: v.icon, words: ['vc', 'vision card'] }))];
   const input = h('input.search-in.local', { type: 'search', placeholder: 'Add a unit or vision card you own', 'aria-label': 'Add to your box', autocomplete: 'off', enterkeyhint: 'search' });
   let t;

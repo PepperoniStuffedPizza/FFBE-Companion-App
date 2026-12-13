@@ -371,7 +371,7 @@ export async function teamView() {
   }).filter(Boolean);
   let allPoolC = null;
   // every unit once: Brave Shift forms are their unit's other side in battle, not a separate unit to pick
-  const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).filter(id => !D.ui.shiftOf?.[id]).map(id => member(D, id)).filter(Boolean));
+  const allPool = () => (allPoolC ??= Object.keys(D.tu.rows).filter(id => !D.ui.shiftOf?.[id] && !D.ui.copies?.has(id)).map(id => member(D, id)).filter(Boolean));
 
   /* ---------- who may be picked: reserves, and units out by the event's date ---------- */
   const reserves = () => new Set(Object.keys(readBox().reserve || {}));
@@ -1086,8 +1086,8 @@ export async function teamView() {
   /* ---------- the leader skill (feedback 2026-12-08: it wasn't shown at all) ----------
      The unit set as party leader gives its leader skill to the party. Only NV forms have one in FFBE. Its lines say
      which allies it helps ("to all FFVIII allies", "to all Fire or FFBE allies"); each member is checked where the
-     data allows: a series by the unit's game, an element by the elements it deals (an estimate: the game's own
-     element group isn't in the data), and groups such as Clash of Wills or The Gathering can't be checked. */
+     data allows: first by the game's own unit categories (units.json "cat|…", from upstream v1.1.0: Clash of Wills,
+     The Gathering, CW roles…), else a series by the unit's game, an element by the elements it deals (an estimate). */
   const leaderOf = async m => {
     if (!m || !String(m.tier).startsWith('NV')) return null;
     const d = await load(`data/units/${m.id}.json`);
@@ -1108,6 +1108,10 @@ export async function teamView() {
     const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     // does a party member belong to one target group? true / false / null (can't tell)
     const inGroup = (u, g) => {
+      // the game's own categories first (units.json kitTags "cat|…"): they are what a leader skill asks for
+      D.cats ??= new Map([...(D.ui.cats || [])].map(c => [norm(c), c]));
+      const cat = D.cats.get(norm(g)), mine = (u.kit || []).filter(t => t.startsWith('cat|'));
+      if (cat && mine.length) return mine.includes(`cat|${cat}`);
       const el = ELS.find(e => e.label === g);
       if (el) return (u.elements || []).includes(el.id);
       const o = norm(u.origin), t = norm(g);
@@ -1143,7 +1147,7 @@ export async function teamView() {
           boosts.length ? h('div.tbl-wrap', h('table.tbl.tl-tbl', h('caption.sr', 'Who gets the leader skill'),
             h('thead', h('tr', h('th', { scope: 'col' }, 'Member'), ...boosts.map((b, k) => h('th', { scope: 'col', title: b.text }, boosts.length > 1 ? `Bonus ${k + 1}: ${b.stats.join(', ')}` : b.stats.join(', '))))),
             h('tbody', rowsFor.map(m => h('tr', h('th', { scope: 'row' }, m.name, m.friend ? h('span.dim', ' (friend)') : null), ...boosts.map(b => h('td', verdict(who(m.u, b))))))))) : h('p.dim.small', 'This leader skill doesn\'t raise stats, so there is no table.'),
-          boosts.length ? h('p.fine', 'Checked from the data: a game series by the unit\'s game, an element by the elements it deals (an estimate), and "Can\'t tell" for groups the data doesn\'t list (Clash of Wills, The Gathering, CW roles…). Auto-pick and the fit score don\'t count leader skills yet.') : null]);
+          boosts.length ? h('p.fine', 'Checked from the data: the game\'s own unit categories (Clash of Wills, The Gathering, CW roles…), else a game series by the unit\'s game and an element by the elements it deals (an estimate); "Can\'t tell" for a unit the data gives no categories. Auto-pick and the fit score don\'t count leader skills yet.') : null]);
   }
 
   /* ---------- equipment and materia: a suggested set for each member (picking units never looks at gear) ---------- */

@@ -21,12 +21,16 @@ export const unitIndex = () => (unitIdxP ??= load('data/units.json').then(ix => 
   const K = ix.kitTags || [];
   const list = rows(ix);
   for (const u of list) { u.kit = (u.kit || []).map(i => K[i]).filter(Boolean); u.shiftOf = ix.shiftOf?.[u.id] || null; }
-  return { list, listed: list.filter(u => !u.shiftOf), byId: new Map(list.map(u => [u.id, u])), shiftOf: ix.shiftOf || {} };
+  // copies: story copies of units (guests in battles, ids 70000xxxx / 800xxxxxx), each with a real unit of the same name:
+  // out of the lists, the search, My Box and the Team Builder; their pages stay. gameWords: other names players use for a game
+  const copies = new Set(ix.copies || []);
+  return { list, copies, listed: list.filter(u => !u.shiftOf && !copies.has(u.id)), byId: new Map(list.map(u => [u.id, u])), shiftOf: ix.shiftOf || {}, gameWords: ix.gameWords || {},
+    cats: new Set(K.filter(t => t.startsWith('cat|')).map(t => t.slice(4))) };
 }));
 
 /* ---------- kit tags: the groups the Units list filters by, and links that open it filtered ---------- */
 // [key in the address and in "group|value", label]; 'element' is the unit's damage elements (its own index field)
-export const KIT_GROUPS = [['element', 'Element'], ['magic', 'Magic'], ['trait', 'Abilities'], ['imbue', 'Imbues'], ['imperil', 'Imperils'], ['killer', 'Killer'], ['chain', 'Chain family'], ['equip', 'Can equip']];
+export const KIT_GROUPS = [['element', 'Element'], ['magic', 'Magic'], ['trait', 'Abilities'], ['imbue', 'Imbues'], ['imperil', 'Imperils'], ['killer', 'Killer'], ['chain', 'Chain family'], ['equip', 'Can equip'], ['cat', 'Category']];
 const KIT_KEYS = KIT_GROUPS.map(([k]) => k);
 // the index keeps element ids (fire); tags and pages show labels (Fire)
 const elIcon = name => cfg().elements?.find(e => e.label === name || e.id === name)?.icon;
@@ -250,20 +254,20 @@ export function standStage(u, f, label, o = {}) {
    Unit browser
    ========================================================= */
 export async function unitsView(_, params) {
-  const { listed: list } = await unitIndex(); // Brave Shift forms are reached from their unit's page, not listed twice
+  const { listed: list, gameWords } = await unitIndex(); // Brave Shift forms are reached from their unit's page, not listed twice
   const off = O.isOffline(), reach = off ? await O.offlineReach() : null;
   const EO = { pool: 'In a summon pool', other: 'Free, shop or reward', story: 'From the story or an event', none: 'No Offline source recorded' };
   const eoOf = id => (reach.pool.has(id) ? 'pool' : reach.other.has(id) ? 'other' : reach.story.has(id) ? 'story' : 'none');
   const BLANK = { rarity: null, role: null, server: null, origin: null, has: null, eo: null, q: '', ...Object.fromEntries(KIT_KEYS.map(k => [k, null])) };
   const st = Object.assign({ ...BLANK, sort: 'new' }, store.get('units.filter2', {}));
   // a tag link (#/units?magic=Blue%20Magic, ?element=Fire, ?role=Healer) opens the list filtered by just that
-  const asked = [...KIT_KEYS, 'role'].filter(k => params?.get?.(k));
+  const asked = [...KIT_KEYS, 'role', 'origin'].filter(k => params?.get?.(k));
   if (asked.length) { Object.assign(st, BLANK); for (const k of asked) st[k] = params.get(k); }
   // the tags say "Blue Magic" (the game's wording); links or a saved filter from when they said "Blue Mage" still work
   if (st.magic) st.magic = st.magic.replace(/ Mage$/, ' Magic');
   // what the filter box matches besides the name: roles, tags, elements and kit tags ("blue magic", "dual wield"),
   // plus "Blue Mage" for each magic type, the way players say it
-  for (const u of list) u.find ??= [u.name, u.role, ...(u.tags || []), ...(u.elements || []), ...u.kit.filter(t => !t.startsWith('equip|')).map(t => t.split('|')[1]),
+  for (const u of list) u.find ??= [u.name, u.role, u.origin, gameWords[u.origin], ...(u.tags || []), ...(u.elements || []), ...u.kit.filter(t => !t.startsWith('equip|')).map(t => t.split('|')[1]),
     ...u.kit.filter(t => t.startsWith('magic|')).map(t => t.slice(6).replace(/ Magic$/, ' Mage'))].join(' · ').toLowerCase();
   const grid = h('div.ugrid'), sentinel = h('div.sentinel', { 'aria-hidden': 'true' }), count = h('p.status-line', { role: 'status' });
   let shown = [], drawn = 0;
@@ -541,17 +545,20 @@ export async function unitView(id, q = new URLSearchParams()) {
   /* kit tags (tools/ffbe-kit.mjs): what the whole kit can do, across every form; each tag opens every unit that has it */
   const K = u.kit;
   const tagRow = (label, kids) => (kids.length ? h('div.kt-row', h('span.kt-l', label), h('div.kt-chips', kids)) : null);
-  const tagRows = K ? [
-    tagRow('Deals', K.elements.map(e => kitLink('element', e))),
+  const tagRows = [
+    // the game and the categories are the game's own (leader skills and vision cards ask for a category)
+    u.origin ? tagRow('Game', [h('a.chip.kittag', { href: `#/units?origin=${encodeURIComponent(u.origin)}`, 'data-g': 'cat', title: `More units from ${u.origin}` }, u.origin)]) : null,
+    tagRow('Categories', (u.cats || []).map(c => kitLink('cat', c))),
+    ...(K ? [tagRow('Deals', K.elements.map(e => kitLink('element', e))),
     tagRow('Magic', Object.entries(K.magic).map(([s, n]) => kitLink('magic', `${s} Magic`, n ? `Lv ${n}` : null))),
     tagRow('Abilities', K.traits.map(t => kitLink('trait', t))),
     tagRow('Imbues', K.imbue.map(e => kitLink('imbue', e))),
     tagRow('Imperils', K.imperil.map(e => kitLink('imperil', e))),
     tagRow('Killer', K.killers.map(([r, pct]) => kitLink('killer', r, `${pct}%`))),
-    tagRow('Chain family', (u.chain || []).map(c => kitLink('chain', c))),
-  ].filter(Boolean) : [];
+    tagRow('Chain family', (u.chain || []).map(c => kitLink('chain', c)))] : []),
+  ].filter(Boolean);
   const tagsBox = tagRows.length ? h('div.kt-box', h('p.sub', 'Tags'), tagRows,
-    h('p.fine', 'Read from every ability, limit burst and enhancement across all of its forms, plus the game data\'s magic levels. Tap a tag for every unit that has it.')) : null;
+    h('p.fine', 'The game and the categories are the game\'s own (leader skills and vision cards ask for a category); the rest is read from every ability, limit burst and enhancement across all of its forms, plus the game data\'s magic levels. Tap a tag for every unit that has it.')) : null;
 
   /* kit */
   const kit = section('kit', 'Kit', 'violet',
