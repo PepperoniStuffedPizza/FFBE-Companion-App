@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.27",
+    "date": "2026-12-13",
+    "changes": [
+      "Team Builder: after Another team, a slot's closest alternatives no longer offer the units Another team set aside, so they agree with the team auto-pick just made (a unit from an earlier team could show up as the best swap). The list says how many are set aside; Auto-pick brings them all back.",
+      "Each closest alternative now shows its job (Mitigator, Breaker, Support…), so a swap that changes the party's shape, such as a damage dealer for a support, is clear at a glance."
+    ]
+  },
+  {
     "version": "1.0.26",
     "date": "2026-12-12",
     "changes": [
