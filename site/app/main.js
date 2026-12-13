@@ -151,7 +151,8 @@ function shell() {
   const moreBtn = h('button.nav-more', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'more-sheet', onclick() { const o = sheet.hidden; sheet.hidden = !o; moreBtn.setAttribute('aria-expanded', String(o)); } }, glyph('more'), h('span', 'More'));
   const sheet = h('div.more-sheet#more-sheet', { hidden: true, onclick(e) { if (e.target.closest('a') || e.target === sheet) { sheet.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); } } },
     h('div.ms-in', c.nav.filter(n => !n.phone).map(n => h('a', { href: `#/${n.route}`, 'data-route': n.route, 'data-only': n.only || null }, n.icon ? img(n.icon, '', { w: 32, h: 32 }) : glyph(n.route), h('span', n.label)))));
-  const nav = h('nav.nav', { 'aria-label': 'Main' }, c.nav.map(tab), moreBtn);
+  // the tabs sit in an inner box (.nav-in) that carries the layout, so a theme can frame them all as one panel
+  const nav = h('nav.nav', { 'aria-label': 'Main' }, h('div.nav-in', c.nav.map(tab), moreBtn));
 
   main = h('main#main', { tabindex: '-1' });
   // which version this is, on every page (reported 2026-12-08: readers couldn't tell the website from an older

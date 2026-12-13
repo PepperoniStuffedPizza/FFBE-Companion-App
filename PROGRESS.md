@@ -661,3 +661,8 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Checked in Chromium on both sides, 0 errors and no broken pictures: Xon's page, Units (the "Only in Exvius Offline" row), a shop, an eo item, an event with its Offline battles next to the original ones, an item's "Where to use it", Team Builder, My Box.
 - [x] Tests: 72 passed.
 
+
+## Phase 66: phone tab bar fix v1.0.31 (2026-12-13)
+- [x] Reported (screenshot): on a phone, the bottom tab bar stacked its tabs in a column and covered half the screen.
+- [x] Cause: v1.0.30's CSS merge took upstream's tab bar layout, which sits on an inner `.nav-in` box, but main.js still put the tabs straight in `<nav>`. main.js now wraps them in `.nav-in`, as upstream does.
+- [x] Test: "phone tab bar: one row along the bottom" (fails without the fix). 73 passed. Checked Units, My Box, Team Builder, a unit, an event, Summons and Items at phone size, and the desktop side rail.

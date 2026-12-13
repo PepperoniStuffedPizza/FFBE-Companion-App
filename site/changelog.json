@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.31",
+    "date": "2026-12-13",
+    "changes": [
+      "Fixed: on phones, the tab bar at the bottom stacked its tabs in a column and covered half the screen (since v1.0.30). It is one row again."
+    ]
+  },
+  {
     "version": "1.0.30",
     "date": "2026-12-13",
     "changes": [

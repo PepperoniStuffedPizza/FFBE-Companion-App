@@ -751,6 +751,13 @@ if (process.argv.includes('--browser')) {
     await p.locator('dialog.texport button', { hasText: 'Close' }).click();
     await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
   });
+  await test('phone tab bar: one row along the bottom (its tabs sit in .nav-in, which carries the layout)', async () => {
+    const r = await p.evaluate(() => {
+      const nav = document.querySelector('nav.nav'), tabs = [...nav.querySelectorAll('.nav-in > a, .nav-in > button')].filter(x => x.offsetParent);
+      return { h: nav.getBoundingClientRect().height, n: tabs.length, tops: new Set(tabs.map(x => Math.round(x.getBoundingClientRect().top))).size };
+    });
+    assert.ok(r.n >= 5 && r.tops === 1 && r.h < 100, JSON.stringify(r));
+  });
   await test('no page errors', () => assert.deepEqual(errs, []));
   await b.close();
 }
