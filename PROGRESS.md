@@ -636,3 +636,12 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 ## Phase 62: alternatives after Another team v1.0.27 (2026-12-13)
 - [x] Reported: after Another team, Minfilia's top alternative was Sice, a set-aside damage dealer (fit 76% -> 79%: dark damage, Human killers and damage outweigh her party light resistance). `altsFor` read the pool without `st.skip`; it now leaves out the set-aside units (st.skip / st.skipF while skipFor matches), says how many, and shows each alternative's job pills (typesOf).
 - [x] Test: after four Another team presses, no set-aside unit is offered, the note shows, job pills are there. 69 passed.
+
+## Phase 63: boss reading from the original app's v1.1.0 v1.0.28 (2026-12-13)
+- [x] Asked for: port four boss-attack changes from upstream v1.1.0 (not the rest of it).
+- [x] **Stop / charm:** units credited for "Increase Stop/Charm resistance by 100% ... to all allies" and "Remove ... from all allies" (73 with stop, 51 with charm; 0 before). Berserk is named, not asked for.
+- [x] **`{{ms|Name}}`:** `cleanWiki()` keeps it (5,121 attack-order lines named attacks that way and were dropped). `abilitiesIn()` keeps up to 48 order lines with depth, "when" headings and table rotations (5,178 -> 8,664 lines).
+- [x] **`usage()`** in place of `patternsIn()`: times a turn x modifier x 6 for party-wide; 420 bosses with an order read. Cover needs by share (0.8 to 3), `party: 1` when most of it is party-wide.
+- [x] **Cover for all allies:** unit field `party` ("<P><M>" levels); team.js `lvOf()` counts only that for `party` needs; "for the whole party" label, "whole party" in coverage, a tip when the cover is one-ally only. Mitigation text no longer says cover can't take party-wide hits.
+- [x] Bench (870 events, every unit, with friend): stop/charm needs met 0 -> 84 of 84; 750 of 1,190 cover needs party-wide, met 0.999 on average; party covers per team 0 -> 1.6; mitigators 2.92 -> 2.87; fit 98.63 -> 98.94%; damage 415.1 -> 414.9; distinct units 502 -> 510.
+- [x] Tests: party cover, stop guard, `usage()` / `{{ms}}` (node). 72 passed.

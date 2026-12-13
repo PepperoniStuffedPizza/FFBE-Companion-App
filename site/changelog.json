@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.28",
+    "date": "2026-12-13",
+    "changes": [
+      "Team Builder: units that guard the party against Stop or Charm (100% resistance for all allies, or removing them) now count for it. Before, no unit was credited, so the fights that inflict them could never be fully covered. Berserk is named but no longer asked for: no unit blocks it.",
+      "Boss attacks are weighed by how often they come, read from the wiki's attack order (every N turns, rotations, HP thresholds, chances, \"uses 2 of\", \"3x\"). About 40% of attack names in those orders were missed before; 420 bosses now have their order read.",
+      "Cover: when most of a boss's damage hits the whole party, only a cover for all allies counts (\"for the whole party\" in What to bring). Cover for one ally at a time still counts for single-target hits. These three changes come from the original app's v1.1.0."
+    ]
+  },
+  {
     "version": "1.0.27",
     "date": "2026-12-13",
     "changes": [

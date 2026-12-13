@@ -35,10 +35,10 @@ function teamData() {
     const FAM = tu.families;
     const list = s => (s || '').split(',').filter(Boolean);
     const decode = r => {
-      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl, nm] = r;
+      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl, nm, party] = r;
       const lv = {};
       FAM.forEach((f, i) => (lv[f] = +levels[i] || 0));
-      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl), nm: nm || '', sp: /(^|,)_S:1/.test(nm || '') };
+      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl), nm: nm || '', sp: /(^|,)_S:1/.test(nm || ''), party: { ptank: +(party || '')[0] || 0, mtank: +(party || '')[1] || 0 } };
     };
     const cache = new Map();
     const profiles = id => {
@@ -137,6 +137,8 @@ function dmgOf(m, c) {
   return Math.max(m.p.powP * f(m.p.elsP), m.p.powM * f(m.p.elsM)) * k;
 }
 // one need against the party: s in 0..1, and who answers it
+// a member's level at a job. n.party: the hits are party-wide, so only a cover for every ally at once counts
+const lvOf = (m, n) => (n.party ? Math.min(m.p.lv[n.fam] || 0, m.p.party?.[n.fam] || 0) : m.p.lv[n.fam] || 0);
 function meet(n, ms, c) {
   if (c.noMag) ms = ms.map(nmView);
   if (n.k === 'has') {
@@ -150,8 +152,8 @@ function meet(n, ms, c) {
     return { s: by.length ? 1 : 0, by };
   }
   if (n.k === 'fam') {
-    const prov = ms.filter(m => (m.p.lv[n.fam] || 0) > 0).sort((a, b) => b.p.lv[n.fam] - a.p.lv[n.fam]);
-    const top = prov.length ? prov[0].p.lv[n.fam] : 0, min = n.min || 2;
+    const prov = ms.filter(m => lvOf(m, n) > 0).sort((a, b) => lvOf(b, n) - lvOf(a, n));
+    const top = prov.length ? lvOf(prov[0], n) : 0, min = n.min || 2;
     let s = top >= min ? 0.85 + 0.15 * (min >= 3 ? 1 : (top - min) / (3 - min)) : 0.85 * (top / min);
     if (n.ails && top) {
       const have = new Set(ms.flatMap(m => m.p.ails));
@@ -160,7 +162,7 @@ function meet(n, ms, c) {
     // a second unit with the role earns a small bonus only where the game adds them up or a backup helps (game.json
     // "stacks": healing, raise, cleanses, dispels, LB fill, MP). Mitigation, breaks, buffs, imperils, covers, DEF/SPR buffs,
     // element resistance, killers and imbues don't stack: only the strongest counts, so a second one is worth nothing.
-    return { s, by: prov, level: top, extra: fam(n.fam).stacks && top >= min && prov.length > 1 && prov[1].p.lv[n.fam] >= min - 1 ? 0.05 : 0 };
+    return { s, by: prov, level: top, extra: fam(n.fam).stacks && top >= min && prov.length > 1 && lvOf(prov[1], n) >= min - 1 ? 0.05 : 0 };
   }
   if (n.k === 'el') {
     const deal = ms.filter(m => (m.p.powP && m.p.elsP.includes(n.el)) || (m.p.powM && m.p.elsM.includes(n.el)));
@@ -869,12 +871,12 @@ export async function teamView() {
         // one entry per attack (a five-column table broke words on phones): the name with its target, type and element, then the effect
         h('ul.tatk-l', a.list.map(([name, eff, tgt, type, el]) => h('li', h('b', name), [tgt, type, el].filter(Boolean).length ? h('span.tatk-tags', [tgt, type, el].filter(Boolean).join(' · ')) : null, eff ? h('p', eff) : null)))) : null);
   }
-  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k === 'has' ? `A unit with ${n.what}` : n.k === 'spell' ? 'A unit that casts magic' : n.k);
+  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.party ? ' for the whole party' : '') + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k === 'has' ? `A unit with ${n.what}` : n.k === 'spell' ? 'A unit that casts magic' : n.k);
   function bringRows(needs, c, ms) {
     const sorted = [...needs].sort((a, b) => b.w - a.w);
     // with the date limit on, a job no unit out by then has at all is said plainly (it isn't the party's fault)
     const cut = cutoff(), outAll = cut ? narrow(allPool(), true, new Set(), cut) : null;
-    const noneYet = n => outAll && n.k === 'fam' && !outAll.some(m => (m.p.lv[n.fam] || 0) >= 1);
+    const noneYet = n => outAll && n.k === 'fam' && !outAll.some(m => lvOf(m, n) >= 1);
     return h('ul.tbring', sorted.map(n => {
       const r = meet(n, ms, c);
       const state = n.k === 'avoid' ? (r.by.length ? 'gap' : 'note') : !ms.length ? 'open' : r.s >= 0.99 ? 'have' : r.s > 0.3 ? 'part' : 'gap';
@@ -917,7 +919,7 @@ export async function teamView() {
       else {
         const ns = weighed(t);
         if (!ns.length || ns.reduce((a, n) => a + n.w, 0) < 1) continue;
-        rank = m => ns.reduce((a, n) => a + n.w * Math.min(1.5, (m.p.lv[n.fam] || 0) / (n.min || 2)), 0) * 100 + m.pow * 0.2 + typesOf(m.p, 3).length;
+        rank = m => ns.reduce((a, n) => a + n.w * Math.min(1.5, lvOf(m, n) / (n.min || 2)), 0) * 100 + m.pow * 0.2 + typesOf(m.p, 3).length;
       }
       const top = all.filter(m => rank(m) > 0 && (t === 'DPS' || typesOf(m.p, 3).includes(t))).map(m => [m, rank(m)]).sort((a, b) => b[1] - a[1]);
       if (!top.length) continue;
@@ -983,7 +985,7 @@ export async function teamView() {
         h('span.tcov-f', famIcon(f), h('span.tcov-l', f.label), f.core ? h('span.tcov-core', 'core') : null),
         pips(l),
         h('span.tcov-by', prov.length ? prov.slice(0, 3).map(m => h('span.tcov-u', img(m.u.icon, '', { w: 28, h: 19, cls: 'uic' }), m.name, h('span.dim', ` ${LEVEL(m.p.lv[f.id])}`))) : h('span.dim', '—')),
-        n ? h('span.tcov-need', `asks ${LEVEL(n.min || 2)}`) : null,
+        n ? h('span.tcov-need', `asks ${LEVEL(n.min || 2)}${n.party ? ', whole party' : ''}`) : null,
         h('details.tcov-why', h('summary', { 'aria-label': `About ${f.label}` }, '?'), h('p.small', f.why)));
     });
     put(covEl, why('The best level anyone in the party reaches for each job, and who brings it. Core jobs are what most fights need; "asks" is what the goal or event wants.'),
@@ -1040,6 +1042,7 @@ export async function teamView() {
       if (n.k === 'reflect' && r.s < 0.5) out.push('Spells get reflected: bring physical hitters, or spells that ignore reflect.');
       if (n.k === 'resel' && !r.by.length) out.push(`Nothing resists ${elCfg(n.el).label.toLowerCase()}, which many of its attacks are.`);
       if (n.k === 'avoid' && r.by.length) out.push(`${r.by.map(m => m.name).join(', ')} only hit${r.by.length > 1 ? '' : 's'} with elements this boss resists.`);
+      if (n.k === 'fam' && n.party && r.s < 0.8 && ms.some(m => (m.p.lv[n.fam] || 0) >= 2)) out.push(`Your ${n.fam === 'ptank' ? 'physical' : 'magic'} cover protects one ally at a time, and most of that damage hits the whole party.`);
       if (n.k === 'fam' && n.ails && !n.ails.every(a => ms.some(m => m.p.ails.includes(a)))) out.push(`Nothing cures or blocks ${n.ails.filter(a => !ms.some(m => m.p.ails.includes(a))).join(', ')}.`);
     }
     const cut = cutoff(), late = ms.filter(m => !outBy(m, cut));

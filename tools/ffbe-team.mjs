@@ -88,7 +88,7 @@ function profile(lines) {
   let noRefl = 0; // the strongest magic damage skill that ignores reflect
   let regen = null, healAll = null, cureAll = false, resAll = new Set(), cast = 1;
   const dmg = { P: [], M: [] }; // [skill, mod, els]
-  const selfImbue = new Set();
+  const selfImbue = new Set(), cover = { P: 0, M: 0 }; // cover: the level of a cover for every ally at once (it also takes party-wide hits)
   let mitPhys = 0, mitMag = 0;
   for (const { skill, line: raw } of lines) {
     const line = raw.replace(/^\t+/, '').trim();
@@ -123,14 +123,16 @@ function profile(lines) {
     if (party && (m = line.match(/grant a ([\d,]+) HP shield/i))) set('mitig', num(m[1]) >= 5000 ? 2 : 1, why);
     // cover and provoke
     if (/intercept (physical damage|attacks)/i.test(line) && !/female|male ally|one male|one female/i.test(line)) {
-      const c = line.match(/^(\d+)% chance to intercept/i);
+      const c = line.match(/(\d+)% chance to intercept/i);
+      if (/to (all )?allies/i.test(line)) cover.P = Math.max(cover.P, c ? (+c[1] >= 50 ? 2 : 1) : 3);
       set('ptank', c ? (+c[1] >= 50 ? 2 : 1) : 3, why);
     }
     if (/intercept (magical damage|magic attacks)/i.test(line)) {
-      const c = line.match(/^(\d+)% chance to intercept/i);
+      const c = line.match(/(\d+)% chance to intercept/i);
+      if (/to (all )?allies/i.test(line)) cover.M = Math.max(cover.M, c ? (+c[1] >= 50 ? 2 : 1) : 3);
       set('mtank', c ? (+c[1] >= 50 ? 2 : 1) : 3, why);
     }
-    if (/intercept unknown damage/i.test(line)) { set('ptank', 2, why); set('mtank', 2, why); }
+    if (/intercept unknown damage/i.test(line)) { set('ptank', 2, why); set('mtank', 2, why); if (/to (all )?allies/i.test(line)) { cover.P = Math.max(cover.P, 2); cover.M = Math.max(cover.M, 2); } }
     if ((m = line.match(/^increase chance of being targeted by (\d+)%/i))) set('ptank', +m[1] >= 70 ? 2 : 1, why);
     // breaks
     if ((m = line.match(/^reduce ((?:ATK|DEF|MAG|SPR)(?:(?:,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*) by (\d+)%.*(enemy|enemies)/i))) {
@@ -174,6 +176,10 @@ function profile(lines) {
     if (party && /cure all status/i.test(line)) { cureAll = true; set('status', 2, why); }
     if (party && /^cure /i.test(line) && !/all status/i.test(line)) { for (const a of ailsIn(line)) ails.add(a); set('status', 1, why); }
     if (party && /^remove .*(debuff|status)/i.test(line)) set('status', 1, why);
+    // stop, charm and berserk are worded on their own, and "all status ailments" does not include them: before this no
+    // unit was credited with them, so the fights that inflict them could never be covered
+    if (party && (m = line.match(/^increase (stop|charm|berserk) resistance by (\d+)%/i)) && +m[2] >= 100) { ails.add(m[1].toLowerCase()); set('status', 1, why); }
+    if (/from all allies/i.test(line) && /^remove .*debuff/i.test(line)) for (const a of ['stop', 'charm', 'berserk']) if (new RegExp(`\\b${a}\\b`, 'i').test(line)) { ails.add(a); set('status', 1, why); }
     if (/for all allies|to all allies/i.test(line) && (m = line.match(/^increase resistance to ([a-z ,]+?) by (\d+)%/i))) {
       const as = ailsIn(m[1]);
       if (as.length && +m[2] >= 100) { for (const a of as) resAll.add(a); set('status', as.length >= 5 ? 2 : 1, why); }
@@ -210,7 +216,7 @@ function profile(lines) {
     rawP: tp[1] * Math.min(cast, 3), rawM: tm[1] * Math.min(cast, 3),
     whyP: tp[1] ? `${tp[0]}: ${tp[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
     whyM: tm[1] ? `${tm[0]}: ${tm[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
-    els: [...new Set([...elsP, ...elsM])], elsP, elsM, imp, imb: [...imb], kil, own: [...own], ails: [...ails], cast, resEl,
+    els: [...new Set([...elsP, ...elsM])], elsP, elsM, imp, imb: [...imb], kil, own: [...own], ails: [...ails], cast, resEl, party: `${cover.P}${cover.M}`,
   };
 }
 
@@ -352,7 +358,7 @@ async function buildUnits() {
         const resDiff = Object.entries(pr.resEl).filter(([e, v]) => (q.resEl[e] || 0) < v).map(([e]) => `~${e}:${q.resEl[e] || 0}`); // element resistance from spells ("~water:0")
         nm = ['_S:1', ...diff, ...(qP < powP ? [`_P:${qP}`] : []), ...(qM < powM ? [`_M:${qM}`] : []), ...resDiff].join(',');
       }
-      row.push(nm);
+      row.push(nm, pr.party);
       (pas[t] ??= pr.passive);
       const key = JSON.stringify(row);
       if (!groups.has(key)) groups.set(key, { tiers: [], row });
@@ -376,7 +382,7 @@ async function buildUnits() {
   const out = {
     about: 'Role profiles read from each unit\'s skill text by tools/ffbe-team.mjs. A row per group of forms that share a profile.',
     families: FAMILIES,
-    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl', 'noMagic'],
+    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl', 'noMagic', 'party'],
     rows,
     anim: Object.fromEntries(all.filter(u => u.anim).map(u => [u.id, u.anim.replace(/^assets\/units\/anim\//, '')])),
     // the share of each animation's height that is empty under its solid pixels (tools/ffbe-ground.py): the
@@ -433,6 +439,7 @@ export function cleanWiki(s) {
     .replace(/\[https?:\/\/\S+\s+([^\]]+)\]/g, '$1').replace(/\[https?:\/\/[^\]\s]+\]/g, '') // external links: their text
     .replace(/\{\{icon\|([^|}]+)[^}]*\}\}/gi, (m, x) => ICON_WORD[x.trim().toLowerCase()] ?? '') // element / ailment icons repeat the text
     .replace(/\{\{(?:Item|Currency|Lapis|Unit|Sprite)\|([^|}]+)[^}]*\}\}/gi, '$1')
+    .replace(/\{\{ms\|([^{}|]*)[^{}]*\}\}/gi, '$1') // an attack's name in the attack order (dropped before: the order lost those names)
     .replace(/\{\{[^{}]*\}\}/g, '')
     .replace(/<[^>]+>/g, '')
     .replace(/'''?/g, '')
@@ -494,13 +501,27 @@ function abilitiesIn(seg) {
   }
   const pattern = [];
   let zone = list.length ? 'other' : 'maybe';
+  let under = 0; // 1 under a heading that says when ("Preemptive strike", "Below 50% HP"): it becomes a line above its attacks
+  let turns = null, col = -1; // a rotation written as a table: one column per turn
+  const add = (depth, t) => { if (t && pattern.length < 48) pattern.push('  '.repeat(Math.max(0, depth)) + t); };
   for (const line of seg.split('\n')) {
     const hd = line.match(/^(=+)\s*([^=]+?)\s*\1\s*$/) || line.match(/^'''([^']+?):?'''\s*:?\s*$/);
-    if (hd) { const t = hd[2] || hd[1]; zone = OTHER_H.test(t) ? 'other' : PATTERN_H.test(t) ? 'pattern' : /abilit|attacks?|skills|moves/i.test(t) ? 'abil' : 'other'; continue; }
+    if (hd) {
+      const t = hd[2] || hd[1]; zone = OTHER_H.test(t) ? 'other' : PATTERN_H.test(t) ? 'pattern' : /abilit|attacks?|skills|moves/i.test(t) ? 'abil' : 'other';
+      under = 0; turns = null;
+      if (zone === 'pattern' && /pre-?emptive|counter|\d+ ?%|threshold|phase/i.test(t)) { add(0, `${cleanWiki(t).replace(/:$/, '')}:`); under = 1; }
+      continue;
+    }
+    if (zone === 'pattern') {
+      if (/^\{\|/.test(line)) { turns = null; col = -1; continue; }
+      if (/^!/.test(line) && /!!/.test(line)) { turns = line.slice(1).split('!!').map(x => cleanWiki(x)); continue; }
+      if (/^\|\}/.test(line)) { turns = null; continue; }
+      if (turns && /^\|\|?\s*$/.test(line)) { col++; if (turns[col]) add(1 + under, `Turn ${turns[col]}:`); continue; }
+    }
     const b = line.match(/^(\*+)\s*(.+)$/);
     if (!b || zone === 'other') continue;
     const text = b[2].trim();
-    if (zone === 'pattern') { if (pattern.length < 16) pattern.push((b[1].length > 1 ? '  ' : '') + cleanWiki(text)); continue; }
+    if (zone === 'pattern') { add(b[1].length - 1 + under + (turns ? 2 : 0), cleanWiki(text)); continue; }
     if (b[1].length > 1) continue;
     const m = text.match(/^(?:'''(.+?)'''|\[\[(?:[^\]|]*\|)?([^\]]+)\]\]|([^:'\n[]{2,60}?))\s*(?::|\s[-–—]\s|[-–—](?=\s))\s*(.+)$/);
     const name = m && cleanWiki(m[1] || m[2] || m[3]);
@@ -537,40 +558,85 @@ function tipsOf(text) {
   return { lines: lines.slice(0, 8), ...has, ails: /all status ailments?/i.test(all) ? [...AILMENTS] : /inflict|status ailment/i.test(all) ? ailsIn(all) : [] };
 }
 
-// How often a boss uses each attack, from its "Preemptive strike", "Conditional attacks" and "Regular attacks"
-// lists: { freq: { 'briny cannonade': 0.5, … } uses per turn (roughly), normal: hits per turn of its normal attack, has }.
-//   "Every turn" 1 (0.5 when it readies on one turn and fires the next), "Every N turns" 1/N, "(Chance to use)" halves,
-//   HP thresholds, "When X dies" and the preemptive strike count as one-offs (0.15); an attack in the regular list 0.5.
-//   "Up to N attacks per turn" with "Normal attack" in the regular list is N normal attacks (physical, one target each).
-function patternsIn(region) {
-  const freq = {}, put = (n, f) => { const k = cleanWiki(n).toLowerCase(); if (k && !/^readies\b|^end turn/.test(k)) freq[k] = Math.min(1, (freq[k] || 0) + f); };
-  let sec = '', normal = 0, has = false;
-  for (const line of region.split('\n')) {
-    const hm = line.match(/^=+\s*([^=]+?)\s*=+\s*$/);
-    if (hm) { const t = cleanWiki(hm[1]).toLowerCase(); sec = /preemptive/.test(t) ? 'pre' : /conditional/.test(t) ? 'cond' : /regular/.test(t) ? 'reg' : ''; continue; }
-    if (!sec || !/^\*/.test(line)) continue;
-    const names = [...line.matchAll(/'''([^'\n]+?)'''/g)].map(m => m[1].replace(/[:.,]\s*$/, ''));
-    const l = cleanWiki(line).toLowerCase();
-    if (sec === 'reg') {
-      const up = l.match(/up to (\d+) attacks? per turn/);
-      if (up && !normal) normal = -(+up[1]); // the count, confirmed by a "Normal attack" line
-      if (names.some(n => /^normal attack$/i.test(n))) normal = Math.abs(normal) || 1;
-      for (const n of names) if (!/^normal attack$/i.test(n)) { put(n, 0.5); has = true; }
-      continue;
+/* ---------- how often each attack is used ----------
+   From the wiki's attack order: "Every 5 turns", "60% HP threshold (Max 1/battle)", "Follows a repeating five turn rotation",
+   "Uses 2 of the following", "50% chance", "3x Name", "Up to 8 attacks per turn", "Normal attack". Each attack gets the times
+   it comes in a turn; times how hard it hits and how many units it hits (6 for the whole party), that is what the party takes
+   from it. A rough estimate, for choosing between kinds of defence only: real damage depends on the boss's stats.
+   -> { P: { one, all, open }, M: {...}, order: was there an order to read, top: [names], normal: [fewest, most] a turn }
+      one / all: damage a turn aimed at one unit / at everybody; open: the part that ignores cover (not in one or all) */
+const WORD = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, other: 2 };
+const numw = s => (s == null ? 0 : +s || WORD[String(s).toLowerCase()] || 0);
+const FIGHT = 10; // turns a fight is taken to last, for what happens once
+const NOCOVER = /ignores? cover|(can ?not|can't|can’t) be covered/i;
+export function usage(abilities, pattern) {
+  const names = [...new Set(abilities.map(a => cleanWiki(a.name)).filter(n => n.length > 2))].sort((a, b) => b.length - a.length);
+  const uses = new Map(), acts = [];
+  let normal = 0, rot = 0;
+  const kids = new Map(pattern.map((l, i) => { const d = l.search(/\S/); let n = 0; for (let j = i + 1; j < pattern.length && pattern[j].search(/\S/) > d; j++) if (pattern[j].search(/\S/) === d + 2) n++; return [i, n]; }));
+  const stack = []; // [depth, times a turn its lines are used]
+  pattern.forEach((l, i) => {
+    const d = l.search(/\S/), t = l.trim();
+    while (stack.length && stack[stack.length - 1][0] >= d) stack.pop();
+    let r = stack.length ? stack[stack.length - 1][1] : 1, m;
+    if ((m = t.match(/repeating (\w+)[ -]turn/i))) { rot = numw(m[1]); }
+    else if (/^turns? [\d(]/i.test(t) && rot) r /= rot;
+    else if (/^(under|below) \d+% ?hp/i.test(t)) r *= .5;
+    else if (/^counter/i.test(t)) r *= .5;
+    else if (/threshold|(at|reaching) \d+% ?hp|^\d+% ?(hp)?:?$|once\/battle|max \d+\/battle|once per battle/i.test(t)) r /= FIGHT;
+    else if (/pre-?emptive|^first turn|^on turns? \d+:?$|start of (the )?battle/i.test(t)) r /= FIGHT;
+    else if ((m = t.match(/^on turns? (\d+),\s*(\d+)/i))) r /= Math.max(1, +m[2] - +m[1]) * (rot ? 1 / rot : 1);
+    else if ((m = t.match(/every (\d+|other|second|third|fourth|fifth|sixth|seventh|two|three|four|five|six|seven|eight)(?:st|nd|rd|th)?(?:\s*-\s*\d+)?\w* turns?/i))) r /= Math.max(1, numw(m[1]));
+    else if (/^(when|once|after) .{2,60}\b(dies|die|dead|defeated|killed|destroyed)\b/i.test(t)) r /= FIGHT;
+    else if (/^(when|if|once|after|while|otherwise)\b/i.test(t)) r *= .4;
+    if (/\bis (still )?(alive|dead|defeated)\b/i.test(t)) r *= .5; // one of two states of the fight
+    if (/readies|charges|prepares/i.test(t) && /next turn/i.test(t)) r *= .5; // a turn to ready it, a turn to use it
+    if ((m = t.match(/(\d+)% chance/i)) && +m[1] < 100) r *= +m[1] / 100; else if (/chance to use|may use/i.test(t)) r *= .5;
+    let forKids = r;
+    if ((m = t.match(/uses? (\d+|one|two|three|four|five|six) of the following/i))) forKids = r * numw(m[1]) / Math.max(1, kids.get(i));
+    else if (/uses? one of|randomly uses|one of the following/i.test(t)) forKids = r / Math.max(1, kids.get(i));
+    else if ((m = t.match(/(\w+) casts? of/i)) && numw(m[1])) forKids = r * numw(m[1]);
+    stack.push([d, forKids]);
+    if ((m = t.match(/(?:up to |attacks? )?(\d+)(?:\s*(?:-|to)\s*(\d+))? (?:normal |regular )?(?:attacks?|actions?)[^.]{0,14}(?:per|a|each|every) turn/i)) || (m = t.match(/(?:attacks?|acts?) (?:up to )?(\d+)(?:\s*(?:-|to)\s*(\d+))? times (?:per|a|each|every) turn/i))) { acts.push(+(m[2] || m[1])); return; }
+    if (/^(can|will) only use|^note\b/i.test(t)) return; // an explanation, not an attack
+    if (/normal attacks?|regular attacks?|auto-?attacks?/i.test(t)) normal = Math.max(normal, r);
+    let rest = t;
+    for (const n of names) {
+      const at = rest.toLowerCase().indexOf(n.toLowerCase());
+      if (at < 0) continue;
+      const before = rest.slice(0, at).match(/(\d+) ?x\s*$/i), after = rest.slice(at + n.length).match(/^\s*x ?(\d+)/i);
+      uses.set(n, (uses.get(n) || 0) + r * (before ? +before[1] : after ? +after[1] : 1));
+      rest = rest.slice(0, at) + ' '.repeat(n.length) + rest.slice(at + n.length);
     }
-    if (!names.length) continue;
-    has = true;
-    let f;
-    if (sec === 'pre') f = 0.15;
-    else if (/every turn/.test(l)) f = /readies/.test(l) && /next turn/.test(l) ? 0.5 : 1;
-    else if (l.match(/every (\d+) turns/)) f = 1 / +l.match(/every (\d+) turns/)[1];
-    else f = 0.15; // thresholds, "when … dies", counters and the rest: now and then
-    if (/chance/.test(l)) f /= 2;
-    for (const n of names) put(n, f);
+  });
+  const most = Math.max(1, ...acts);
+  for (const [n, v] of uses) uses.set(n, Math.min(v, acts.length ? most : 6));
+  const order = [...uses.values()].reduce((a, v) => a + v, 0) > 0 || (normal > 0 && acts.length > 0);
+  const out = { P: { one: 0, all: 0, open: 0 }, M: { one: 0, all: 0, open: 0 }, order, top: [], normal: null };
+  const by = new Map();
+  const put = (k, where, v, name) => { out[k][where] += v; const id = k + where + name; by.set(id, { k, where, name, v: (by.get(id)?.v || 0) + v }); };
+  const twice = n => abilities.filter(a => cleanWiki(a.name) === n && /damage/i.test(a.effect)).length || 1; // one name, two strengths (before and after a change)
+  let cast = 0;
+  for (const a of abilities) {
+    const name = cleanWiki(a.name), eff = cleanWiki(a.effect), kind = cleanWiki(a.atk || a.dmg).toLowerCase();
+    const n = (order ? uses.get(name) ?? .1 : 1) / twice(name);
+    cast += order ? uses.get(name) ?? 0 : 0;
+    const type = /hybrid/.test(kind) ? ['P', 'M'] : /physical/.test(kind) ? ['P'] : /magic/.test(kind) ? ['M'] : [];
+    if (!type.length || !/damage/i.test(eff)) continue;
+    const mods = [...eff.matchAll(/damage \(([\d.]+)x/gi)].map(x => +x[1]), mod = Math.min(40, mods.length ? mods.reduce((x, y) => x + y, 0) : 2);
+    const all = /aoe|all/i.test(cleanWiki(a.target)), v = n * mod * (all ? 6 : 1) / type.length;
+    for (const k of type) put(k, NOCOVER.test(eff) ? 'open' : all ? 'all' : 'one', v, name);
   }
-  return { freq, normal: Math.max(0, normal), has };
+  if (normal && (acts.length || order)) {
+    const lo = acts.length ? Math.min(...acts) : 2, hi = acts.length ? Math.max(...acts) : 2;
+    const v = Math.max(0, ((lo + hi) / 2) * .7 - Math.min(cast, 3)) * Math.min(1, normal); // "up to": about two thirds of them; its other attacks use some
+    if (v > 0) { put('P', 'one', v, 'normal attacks'); out.normal = acts.length ? [lo, hi] : null; }
+  }
+  for (const k of ['P', 'M']) for (const w of ['one', 'all', 'open']) out[k][w] = +out[k][w].toFixed(2);
+  out.top = [...by.values()].sort((a, b) => b.v - a.v).slice(0, 8).map(x => [x.k, x.where, x.name, +x.v.toFixed(2)]);
+  return out;
 }
-function bossOf(box, abilities, pattern = [], form = '', pat = { freq: {}, normal: 0, has: false }) {
+function bossOf(box, abilities, pattern = [], form = '') {
   const f = fields(box);
   const res = {};
   for (const e of ELEMENTS) { const v = resNum(f[e]); if (v !== null) res[e] = v; }
@@ -581,9 +647,6 @@ function bossOf(box, abilities, pattern = [], form = '', pat = { freq: {}, norma
   // buff: the biggest DEF/SPR/ATK/MAG buff it gives itself or another boss (that buff removal can take off);
   // reflect: attacks that reflect spells; magST: magic hits on one target (a magic cover tank takes those)
   const a = { phys: 0, mag: 0, hyb: 0, fixed: 0, aoe: 0, st: 0, magST: 0, els: {}, elsAoe: {}, ails: [], breaks: [], dispel: 0, death: 0, nocover: 0, buff: 0, buffStats: [], reflect: 0, n: abilities.length, list: [], pattern };
-  // use: the same split weighted by how often each attack comes (from patternsIn; 1 each when the page gives no pattern),
-  // with its normal attacks as physical hits on one target; top: the single-target hits that come most often
-  const use = { physST: 0, physAoe: 0, magST: 0, magAoe: 0, normal: pat.normal, top: [] };
   const buffStats = new Set();
   const ails = new Set(), breaks = new Set();
   for (const af of abilities) {
@@ -614,26 +677,12 @@ function bossOf(box, abilities, pattern = [], form = '', pat = { freq: {}, norma
     if (/remove (all )?buffs|dispel/i.test(eff)) a.dispel++;
     if (/ignores (cover|provoke)/i.test(eff)) a.nocover++;
     if (/instant (ko|death)|\bdeath\b|\bdoom\b/i.test(eff)) a.death++;
-    const kindOf = /hybrid/.test(kind) ? 'hyb' : /physical/.test(kind) ? 'phys' : /magic/.test(kind) ? 'mag' : '';
-    if (kindOf && !toAllies) {
-      // the target from its column, else from the effect text; an attack with neither is left out of the split
-      const f = pat.has ? (pat.freq[cleanWiki(af.name).toLowerCase()] ?? 0.2) : 1;
-      const aoeHit = tgt ? /aoe|all/.test(tgt) : /\baoe\b|all (?:enemies|units)|whole party/i.test(eff);
-      const stHit = !aoeHit && (tgt ? /\bst\b|one|single|random/.test(tgt) : /single|one (?:enemy|unit)|random (?:enem|unit)/i.test(eff));
-      if (aoeHit || stHit) {
-        if (kindOf !== 'mag') use[aoeHit ? 'physAoe' : 'physST'] += f;
-        if (kindOf !== 'phys') use[aoeHit ? 'magAoe' : 'magST'] += f;
-        if (stHit && pat.has && f >= 0.3) use.top.push([cleanWiki(af.name), kindOf, Math.round(f * 100) / 100]);
-      }
-    }
     if (a.list.length < 24) a.list.push([cleanWiki(af.name), eff.slice(0, 200), tgt.toUpperCase(), cleanWiki(af.atk || af.dmg), cleanWiki(af.element)]);
   }
   a.ails = [...ails];
   a.breaks = [...breaks];
   a.buffStats = [...buffStats];
-  if (pat.normal) use.physST += 1; // a turn of normal attacks
-  for (const k of ['physST', 'physAoe', 'magST', 'magAoe']) use[k] = Math.round(use[k] * 100) / 100;
-  a.use = use;
+  a.use = usage(abilities, pattern);
   return {
     name: (cleanWiki(f.name) || 'Boss') + (form ? ` (${form})` : ''), race: raceText, races: RACE_KEYS.filter(r => RACES[r].test(raceText)), level: cleanWiki(f.level),
     hp: num(String(f.hp || '').replace(/[^\d]/g, '')) || null, res, ail, other,
@@ -674,31 +723,21 @@ function needsFor(bosses, bonus, hasClears = false) {
   const sig = b => JSON.stringify(b.abil.list);
   const t = bosses.filter((b, i) => !b.abil.n || bosses.findIndex(x => sig(x) === sig(b)) === i).reduce((s, b) => { for (const k of ['phys', 'mag', 'hyb', 'fixed', 'aoe', 'st', 'magST', 'dispel', 'death', 'nocover', 'reflect', 'n']) s[k] = (s[k] || 0) + (b.abil[k] || 0); return s; }, {});
   const dmgN = t.phys + t.mag + t.hyb;
-  // how often: the attack split weighted by use (see patternsIn), so an attack it fires every other turn counts for
-  // more than three it uses once at an HP threshold
-  const u = bosses.reduce((s, b) => { const x = b.abil.use || {}; for (const k of ['physST', 'physAoe', 'magST', 'magAoe']) s[k] += x[k] || 0; s.normal = Math.max(s.normal, x.normal || 0); s.top.push(...(x.top || [])); return s; }, { physST: 0, physAoe: 0, magST: 0, magAoe: 0, normal: 0, top: [] });
-  const uAll = u.physST + u.physAoe + u.magST + u.magAoe, uMag = u.magST + u.magAoe, uPhys = u.physST + u.physAoe;
-  const often = f => (f >= 1 ? 'every turn' : f >= 0.5 ? 'every other turn' : `about every ${Math.round(1 / f)} turns`);
-  const topOf = k => u.top.filter(x => (k === 'mag' ? x[1] !== 'phys' : x[1] !== 'mag')).sort((x, y) => y[2] - x[2]).slice(0, 2).map(x => `${x[0]} (${often(x[2])})`);
-  if (t.n || u.normal) {
-    // a cover tank takes the hits on one target: weigh it by how much of the damage comes that way
-    if (t.phys + t.hyb || u.normal) {
-      const stShare = u.physST / Math.max(0.01, uAll);
-      const bits = [t.phys + t.hyb ? `${t.phys + t.hyb} of its ${dmgN} damage attacks are physical` : '', u.normal ? `up to ${u.normal} normal attacks a turn (physical, one target each)` : '', topOf('phys').length ? `on one target: ${topOf('phys').join(', ')}` : ''].filter(Boolean);
-      add({ k: 'fam', fam: 'ptank', min: 2, w: 2 + (uPhys / Math.max(0.01, uAll) >= 0.6 || stShare >= 0.5 ? 1 : 0), why: `${bits.join('; ')}: a physical cover tank takes those.`.replace(/^./, c => c.toUpperCase()) });
-    }
-    // a magic cover tank only takes magic hits on one target: when its magic is mostly party-wide, cover matters less
-    if (t.mag + t.hyb) {
-      // full weight when magic is a good share of the damage and enough of it lands on one target, or when a
-      // single-target spell comes at least every other turn by the page's attack pattern
-      const top = topOf('mag'), stMag = u.magST / Math.max(0.01, uMag);
-      const big = u.top.some(x => x[1] !== 'phys' && x[2] >= 0.5);
-      const w = (uMag / Math.max(0.01, uAll) >= 0.4 && stMag >= 0.3) || big ? 2 : 0.8;
-      add({ k: 'fam', fam: 'mtank', min: 2, w, why: top.length ? `Magic on one target comes often: ${top.join(', ')}. A magic cover tank takes it${t.mag - t.magST > 0 ? `; the ${t.mag - t.magST} party-wide spells it can't` : ''}.`
-        : `${t.mag + t.hyb} of its ${dmgN} damage attacks are magic${t.mag && !t.magST ? ', all of them party-wide: cover can\'t take those' : t.magST < t.mag ? `, ${t.mag - t.magST} of them party-wide` : ''}.` });
+  if (t.n) {
+    // what the party takes a turn, from how often and how hard each attack comes (usage): the bigger share asks for its cover.
+    // A cover for every ally takes party-wide hits too, unless the attack ignores cover (the wiki: "bring an AoE magic cover tank")
+    const us = bosses.filter(b => b.abil.n && b.abil.use).map(b => b.abil.use), sum = (k, w) => us.reduce((a, u) => a + u[k][w], 0);
+    const total = ['P', 'M'].reduce((a, k) => a + sum(k, 'one') + sum(k, 'all') + sum(k, 'open'), 0) || 1, read = us.some(u => u.order);
+    const normal = us.map(u => u.normal).filter(Boolean).sort((a, b) => b[1] - a[1])[0];
+    for (const [k, fam, word] of [['P', 'ptank', 'physical'], ['M', 'mtank', 'magic']]) {
+      const one = sum(k, 'one'), all = sum(k, 'all'), share = (one + all) / total, w = share >= 0.6 ? 3 : share >= 0.35 ? 2.5 : share >= 0.15 ? 1.5 : share >= 0.05 ? 0.8 : 0;
+      if (!w) continue;
+      const wide = all > one, from = [...new Set(us.flatMap(u => u.top).filter(x => x[0] === k && x[1] === (wide ? 'all' : 'one')).sort((a, b) => b[3] - a[3]).map(x => (x[2] === 'normal attacks' && normal ? `normal attacks, up to ${normal[1]} a turn` : x[2])))].slice(0, 2);
+      const much = share >= 0.95 ? 'Nearly all' : `About ${Math.max(5, Math.round(share * 20) * 5)}%`;
+      add({ k: 'fam', fam, min: 2, w, ...(wide ? { party: 1 } : {}), why: `${much} of the damage is ${word}${read ? ', going by its attack order' : ', going by its listed attacks'}${from.length ? ` (${from.join(', ')})` : ''}${wide ? ', most of it on the whole party: a cover for all allies takes those hits too.' : `, mostly on one unit at a time: a ${k === 'P' ? 'cover or provoke tank' : 'magic cover tank'} takes it.`}` });
     }
     if (t.aoe) {
-      add({ k: 'fam', fam: 'mitig', min: 2, w: 2 + (t.aoe >= 4 ? 0.5 : 0), why: `${t.aoe} attacks hit the whole party: cover cannot take those, mitigation can.` });
+      add({ k: 'fam', fam: 'mitig', min: 2, w: 2 + (t.aoe >= 4 ? 0.5 : 0), why: `${t.aoe} ${t.aoe === 1 ? 'attack hits' : 'attacks hit'} the whole party: mitigation lowers ${t.aoe === 1 ? 'it' : 'them'} for everyone.` });
       add({ k: 'fam', fam: 'heal', min: 2, w: 2, why: 'Party-wide hits need a party heal.' });
       add({ k: 'fam', fam: 'guard', min: 2, w: t.aoe >= 4 ? 1.5 : 1, why: `Party DEF/SPR buffs soften ${(t.mag || 0) >= (t.phys || 0) ? 'magic' : 'physical'} hits on the whole party.` });
     }
@@ -721,7 +760,7 @@ function needsFor(bosses, bonus, hasClears = false) {
     add({ k: 'fam', fam: 'heal', min: tip?.fixed ? 3 : 2, w: tip?.fixed ? 2.5 : 1.5, why: tip?.fixed ? 'The wiki\'s tips mention fixed or % HP damage, which mitigation does not lower.' : '' });
     if (tip?.dispel) add({ k: 'fam', fam: 'buffs', min: 2, w: 2, why: 'The wiki\'s tips say it removes buffs: bring a buffer who can put them back.' });
     if (tip?.death) add({ k: 'fam', fam: 'raise', min: 2, w: 2, why: 'The wiki\'s tips say it can KO outright: bring a raise or auto-revive.' });
-    if (tip?.ails?.length) add({ k: 'fam', fam: 'status', min: 2, w: 2, ails: tip.ails, why: `The wiki's tips say it inflicts ${tip.ails.join(', ')}.` });
+    if (tip?.ails?.some(a => a !== 'berserk')) add({ k: 'fam', fam: 'status', min: 2, w: 2, ails: tip.ails.filter(a => a !== 'berserk'), why: `The wiki's tips say it inflicts ${tip.ails.join(', ')}.` });
     if (tip?.breaks) add({ k: 'fam', fam: 'status', min: 1, w: 1.5, why: 'The wiki\'s tips say it lowers your stats: a debuff cleanse helps.' });
   }
   // buffs it gives itself or the other boss, that can be taken off
@@ -732,7 +771,9 @@ function needsFor(bosses, bonus, hasClears = false) {
   }
   const ails = [...new Set(bosses.flatMap(b => b.abil.ails))];
   const brk = [...new Set(bosses.flatMap(b => b.abil.breaks))];
-  if (ails.length) add({ k: 'fam', fam: 'status', min: 2, w: 2, ails, why: `It inflicts ${ails.join(', ')}.` });
+  // (no unit cures or blocks berserk: said, not asked for)
+  const cure = ails.filter(a => a !== 'berserk');
+  if (cure.length) add({ k: 'fam', fam: 'status', min: 2, w: 2, ails: cure, why: `It inflicts ${ails.join(', ')}.${cure.length < ails.length ? ' No unit can stop berserk.' : ''}` });
   if (brk.length) add({ k: 'fam', fam: 'status', min: 1, w: 1.5, why: `It lowers your ${brk.join('/')}: a debuff cleanse helps.` });
   // its HP decides how much the damage side matters
   const hp = Math.max(...bosses.map(b => b.hp || 0));
@@ -1056,10 +1097,9 @@ async function buildEvents() {
         let g = groups.find(x => x.label === label);
         if (!g) groups.push(g = { label, raw: [] });
         const abil = abilitiesIn(seg);
-        const pat = patternsIn(seg);
-        g.raw.push({ box: b.body, abil, pat, form: /^(base|normal|default)$/i.test(form) ? '' : form });
+        g.raw.push({ box: b.body, abil, form: /^(base|normal|default)$/i.test(form) ? '' : form });
         const name = cleanWiki(fields(b.body).name).toLowerCase();
-        if (abil.list.length) { if (!library.has(name)) library.set(name, []); library.get(name).push({ key, title: r[0], label, hp: hpOfBox(b.body), pat, ...abil }); }
+        if (abil.list.length) { if (!library.has(name)) library.set(name, []); library.get(name).push({ key, title: r[0], label, hp: hpOfBox(b.body), ...abil }); }
       });
     }
     if (!groups.length && !bonus.length) continue;
@@ -1074,8 +1114,8 @@ async function buildEvents() {
   for (const { key, r, title, groups: raw, bonus, missions } of events) {
     const text = page(title);
     let tips;
-    const groups = raw.map(g => ({ label: g.label, bosses: g.raw.map(({ box, abil, pat, form }) => {
-      let use = abil, from = null, usePat = pat;
+    const groups = raw.map(g => ({ label: g.label, bosses: g.raw.map(({ box, abil, form }) => {
+      let use = abil, from = null;
       if (!abil.list.length) {
         const cands = library.get(cleanWiki(fields(box).name).toLowerCase()) || [];
         // the same page's other difficulty first, then the same event (rerun, Japan page, update); else the same name with HP within 10x, so a common name
@@ -1083,9 +1123,9 @@ async function buildEvents() {
         const hp = hpOfBox(box), nm = cleanWiki(fields(box).name);
         const near = c => (hp && c.hp ? Math.abs(Math.log10(hp / c.hp)) <= 1 : /\s/.test(nm)); // no HP to compare: only a two-word name
         const pick = cands.find(c => c.key === key) || cands.find(c => base(c.title) === base(r[0])) || cands.filter(near).sort((x, y) => y.list.length - x.list.length)[0];
-        if (pick) { use = { list: pick.list, pattern: abil.pattern.length ? abil.pattern : pick.pattern }; from = [pick.key, pick.title, pick.label]; if (!pat.has) usePat = pick.pat; }
+        if (pick) { use = { list: pick.list, pattern: abil.pattern.length ? abil.pattern : pick.pattern }; from = [pick.key, pick.title, pick.label]; }
       }
-      const boss = bossOf(box, use.list, use.pattern, form, usePat);
+      const boss = bossOf(box, use.list, use.pattern, form);
       if (from) boss.abil.from = from;
       else if (!use.list.length && (tips ??= tipsOf(text) || false)) boss.abil.tips = tips;
       n.boss++; if (abil.list.length) n.listed++; else if (from) n.borrowed++; else if (boss.abil.tips) n.tips++; else n.none++; if (use.pattern.length) n.pattern++;
@@ -1327,7 +1367,8 @@ async function buildGear() {
   log(`gear: ${out.length} items (${out.filter(g => g.kind === 'materia').length} materia), ${estN} with an estimated date, ${skipped} left out (rules the app can't check)`);
 }
 
-const step = process.argv[2];
+// run as a command only (the tests import usage() and cleanWiki() from here)
+const step = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname) ? process.argv[2] : undefined;
 if (step === 'art') await art();
 else if (step === 'build') { await buildUnits(); await buildTags(); await buildEvents(); await buildGear(); }
 else if (step === 'tags') await buildTags();
@@ -1335,4 +1376,4 @@ else if (step === 'units') { await buildUnits(); await buildTags(); }
 else if (step === 'events') await buildEvents();
 else if (step === 'gear') await buildGear();
 else if (step === 'wiki') await wiki();
-else console.log('usage: node tools/ffbe-team.mjs art | build | units | events | wiki');
+else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) console.log('usage: node tools/ffbe-team.mjs art | build | units | events | wiki');

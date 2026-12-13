@@ -176,6 +176,41 @@ await test('No magic: auto-pick then prefers the fighter over the stronger mage'
   assert.equal(T.autoPick([null], null, [mage, plain], [], needs, c, false).team[0].name, 'Plain Knight');
 });
 
+await test('cover for the whole party: only a cover for all allies counts when most hits are party-wide', () => {
+  const one = mk('One-ally Tank', { lv: { ptank: 3 } }), all = mk('Party Tank', { lv: { ptank: 2 } });
+  one.p.party = { ptank: 0, mtank: 0 }; all.p.party = { ptank: 2, mtank: 0 };
+  const c = T.ctxOf([], null);
+  const wide = { k: 'fam', fam: 'ptank', min: 2, w: 3, party: 1 }, single = { k: 'fam', fam: 'ptank', min: 2, w: 3 };
+  assert.equal(T.meet(wide, [one], c).s, 0, 'a one-ally cover does not take party-wide hits');
+  assert.ok(T.meet(wide, [all], c).s >= 0.85, 'a cover for all allies does');
+  assert.ok(T.meet(single, [one], c).s > T.meet(single, [all], c).s, 'on one target the stronger cover still wins');
+});
+await test('stop and charm: a need for them is met only by a unit that covers them', () => {
+  const cleanser = mk('Cleanser', { lv: { status: 2 } }), guard = mk('Stop Guard', { lv: { status: 1 } });
+  guard.p.ails = ['stop', 'charm'];
+  const n = { k: 'fam', fam: 'status', min: 2, w: 2, ails: ['stop'] }, c = T.ctxOf([], null);
+  assert.ok(T.meet(n, [cleanser, guard], c).s > T.meet(n, [cleanser], c).s, 'the stop guard adds to the cleanser');
+});
+
+/* ---------- 1a. the boss reader (tools/ffbe-team.mjs) ---------- */
+console.log('   boss attacks');
+const W = await import(pathToFileURL(path.join(ROOT, 'tools/ffbe-team.mjs')));
+await test('boss reader: {{ms|Name}} keeps the attack name, and usage() weighs attacks by how often they come', () => {
+  assert.equal(W.cleanWiki('Every 2 turns: {{ms|Crushing Blow}}'), 'Every 2 turns: Crushing Blow');
+  const abil = [
+    { name: 'Crushing Blow', effect: 'Physical damage (5x) to one enemy', target: 'ST', atk: 'Physical', element: '' },
+    { name: 'Meteor Rain', effect: 'Magic damage (3x) to all enemies', target: 'AoE', atk: 'Magic', element: '' },
+    { name: 'Doom Strike', effect: 'Physical damage (4x) to one enemy, ignores cover', target: 'ST', atk: 'Physical', element: '' },
+  ];
+  const u = W.usage(abil, ['Every 2 turns: Crushing Blow', 'Every 5 turns: Meteor Rain', 'Below 30% HP: Doom Strike']);
+  assert.equal(u.order, true, 'the order was read');
+  near(u.P.one, 2.5, 'Crushing Blow: half the turns x 5', 1e-9);
+  near(u.M.all, 3.6, 'Meteor Rain: a fifth of the turns x 3 x 6 allies', 1e-9);
+  near(u.P.open, 2, 'Doom Strike ignores cover: below 30% HP is taken as half the turns x 4', 1e-9);
+  const none = W.usage(abil, []);
+  assert.equal(none.order, false, 'no order: each attack counts once');
+});
+
 /* ---------- 1b. the gear suggestions with mock items ---------- */
 console.log('   gear');
 const gsrc = (await fs.readFile(path.join(ROOT, 'site/app/teamgear.js'), 'utf8')).replace(/^import .*$/gm, '');
