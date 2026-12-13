@@ -751,6 +751,37 @@ if (process.argv.includes('--browser')) {
     await p.locator('dialog.texport button', { hasText: 'Close' }).click();
     await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
   });
+  await test('Export to save with Christmas Thief Xon (a unit only Exvius Offline has): his copy goes into the party slot', async () => {
+    // the made-up save again, with Xon in its roster (save-map: his game ids -> eo-820990407)
+    const xon = { ...row({ id: 'eo-820990407' }), master_id: formId('eo-820990407') };
+    assert.ok(xon.master_id, 'save-map has no game id for Xon');
+    const save1 = { ...save0, roster: [...save0.roster, xon], counts: { ...save0.counts, unit: save0.roster.length + 1 } };
+    const camp1 = Buffer.from(JSON.stringify(save1));
+    const man1 = { ...man0, entries: { ...man0.entries, 'campaign.json': { length: camp1.length, sha256: sha(camp1) } } };
+    const zpath = path.join(path.dirname(tmp), 'Main-xon.zip');
+    await fs.writeFile(zpath, X.zipBytes([deflated('manifest.json', Buffer.from(JSON.stringify(man1))), deflated('campaign.json', camp1), ...CLIENTF.map(k => deflated(k, clientBytes[k]))]));
+    await p.evaluate(() => { localStorage['ffbe:source'] = '"offline"'; });
+    await p.goto('http://localhost:8765/#/account?tab=save'); await p.reload();
+    await p.evaluate(() => { delete localStorage['ffbe:offline.account']; });
+    await p.locator('input[type=file]:not([webkitdirectory])').first().setInputFiles(zpath);
+    await p.waitForFunction(() => !!localStorage['ffbe:offline.account'], null, { timeout: 30000 });
+    await p.goto('http://localhost:8765/#/team?pool=box&od=0&u=eo-820990407,,,,&fr=&ev=the-ambitious-engineer-and-the-darkening-cloud'); await p.reload();
+    await p.waitForSelector('.tbring-r'); await p.waitForTimeout(800);
+    assert.equal(await p.locator('.tslot-name').first().textContent(), 'Christmas Thief Xon');
+    assert.equal(await p.locator('.tslot-own').first().textContent(), 'In your box');
+    await p.waitForSelector('#t-gear .tg-acts button:has-text("Export to save")', { state: 'attached', timeout: 60000 });
+    await p.locator('#t-gear button', { hasText: 'Export to save' }).click();
+    await p.locator('dialog.texport input[type=file]').setInputFiles(zpath);
+    await p.waitForSelector('.tx-unit', { timeout: 30000 });
+    assert.match(await p.locator('.tx-unit').first().innerText(), /Christmas Thief Xon/);
+    const [d] = await Promise.all([p.waitForEvent('download'), p.locator('dialog.texport button', { hasText: 'Save the new save zip' }).click()]);
+    const f = unz(await fs.readFile(await d.path())), camp = JSON.parse(f.get('campaign.json'));
+    assert.equal(sha(f.get('campaign.json')), JSON.parse(f.get('manifest.json')).entries['campaign.json'].sha256);
+    assert.deepEqual(SV.checkState(camp, save1, known), []);
+    assert.ok(camp.party.decks.some(dk => dk.id !== 0 && dk.members.some(m => m.instance_id === xon.instance_id)), 'no party slot holds Xon');
+    await p.locator('dialog.texport button', { hasText: 'Close' }).click();
+    await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
+  });
   await test('party cards: what each unit brings, its fit, where it comes from and its six stats; no unit reaches past its card', async () => {
     await go(`ev=${EVS[2]}`); await auto();
     const r = await p.evaluate(() => [...document.querySelectorAll('.tslot:not(.empty)')].map(s => {
