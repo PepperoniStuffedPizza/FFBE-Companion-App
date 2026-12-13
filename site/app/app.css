@@ -1207,7 +1207,18 @@ dialog.boxdlg::backdrop { background: rgba(2, 4, 14, .7); }
 .tslot-pin { position: absolute; right: 5px; top: 4px; padding: 1px 6px; border-radius: 4px; font: 700 10px/1.4 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #241600; background: var(--gold); }
 .tslot-plus { font: 300 34px/1 var(--f-ui); color: var(--gold); }
 .tslot-add { font: 600 12px var(--f-ui); color: var(--dim); }
-.tslot-stage { display: grid; place-items: end center; width: 100%; min-height: 135px; margin-top: 12px; } /* the unit on its stand (units.js standStage, --sw 100px) */
+.tslot-stage { display: grid; place-items: end center; width: 100%; min-height: 120px; } /* the unit on its stand (units.js standStage, --sw 100px); the slot number sits over its corner */
+.tslot-stage .ps-stage { height: 120px; transform-origin: 50% 100%; } /* standStage maxH scales a too-tall unit down from its base */
+/* a filled card is a column: name, form, types, what it brings, then the stats list pushed to the foot (rows line up) */
+.tslot:not(.empty) { display: flex; flex-direction: column; align-items: center; }
+.tslot:not(.empty) > .tslot-stage, .tslot:not(.empty) > .tslot-name { align-self: stretch; }
+.tslot-brings { width: 100%; margin-top: 2px; font: 700 11px/1.25 var(--f-ui); color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tslot-fit { font: 700 10.5px var(--f-ui); color: var(--t-green); } .tslot-fit[data-low] { color: var(--faint); }
+.tslot-own { font: 600 10.5px var(--f-ui); letter-spacing: .04em; color: var(--faint); }
+.tslot-own[data-src="box"] { color: var(--gold-hi); } .tslot-own[data-src="none"] { color: #ff9a9a; } .tslot-own[data-src="friend"] { color: var(--cyan); }
+.tslot-stl { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 8px; align-self: center; width: 100%; max-width: 168px; margin-top: auto; padding: 4px 4px 0; border-top: 1px solid rgba(255, 255, 255, .08); font: 600 10.5px/1.35 var(--f-ui); }
+.tslot-stv { display: flex; justify-content: space-between; gap: 4px; min-width: 0; }
+.tslot-stk { color: var(--faint); letter-spacing: .04em; } .tslot-stn { color: var(--text); font-variant-numeric: tabular-nums; }
 .tslot-stage .uic { width: 84px; height: 57px; image-rendering: pixelated; }
 .tfloor.nobase .ps-stand { display: none; } /* "Show bases" off */
 .tfloor.nobase .ps-stage .ps-unit { bottom: calc(4px - var(--foot, 0px)); } /* and the unit stands at the bottom, not on the hidden stand's floor */
@@ -2078,9 +2089,6 @@ dialog.tsvpop::backdrop { background: rgba(2, 4, 14, .7); }
    filled one, so switching parties doesn't move everything below (reported 2026-12-09: "very jumpy") */
 .tfloor { grid-auto-rows: 1fr; }
 /* room for what most units have, so a party with a longer name or one more tag doesn't push the page down (2026-12-12) */
-@media (max-width: 899px) { .tslot { min-height: 322px; } }
-@media (min-width: 900px) { .tslot { min-height: 290px; } }
-@media (min-width: 1300px) { .tslot { min-height: 276px; } }
 
 /* less empty space (2026-12-09): a panel's last line adds no margin of its own under the panel's padding */
 .sec > :last-child, .sec > :last-child > :last-child, .sec > .fine:last-child { margin-bottom: 0; }

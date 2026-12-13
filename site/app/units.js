@@ -233,6 +233,16 @@ export function standStage(u, f, label, o = {}) {
     const scale = Math.min(1.5 * sw / 132, 190 / (sprite.naturalWidth || 1));
     fig.style.width = Math.round(sprite.naturalWidth * scale) + 'px';
     fig.style.setProperty('--foot', Math.round((Number.isFinite(foot) ? foot : 0) * scale) + 'px');
+    // o.maxH: the most room above the stage's bottom (the Team Builder's cards). A unit or stand that would reach past
+    // it is scaled down from its base, whole stage at once, so the tallest few (Fundamental Force, Thanksgiving Moogle…)
+    // stay inside the card instead of losing their heads
+    if (o.maxH) {
+      const swb = sw * 157 / 132, floor = big ? swb * 215 / 190 * 0.16 : sw * 168 / 160 * 0.19;
+      const wide = stage.clientWidth ? Math.min(1, (stage.clientWidth * 1.4) / (sprite.naturalWidth * scale)) : 1; // .ps-unit max-width: 140%
+      const s2 = scale * wide, footPx = (Number.isFinite(foot) ? foot : 0) * s2;
+      const top = Math.max(floor - footPx + sprite.naturalHeight * s2, big ? swb * 215 / 190 : sw * 168 / 160);
+      stage.style.transform = top > o.maxH ? `scale(${(o.maxH / top).toFixed(3)})` : '';
+    }
   }, { once: true });
   stage.append(fig);
   const fid = (src.match(/\/(?:idle|anim)\/(\w+)\.webp$/) || [])[1];

@@ -507,19 +507,49 @@ export async function teamView() {
       if (!u) return;
       const want = !m.tier || m.tier === 'all' ? null : String(m.tier).startsWith('NV') ? 'NV' : `${m.tier}★`;
       const f = (u.forms || []).find(x => x.label === want) || (u.forms || []).at(-1);
-      stage.replaceChildren(standStage(u, f, f?.label || want || u.rarity, { sw: 100, attack: store.get('team.motion', 'idle') === 'attack' }));
+      stage.replaceChildren(standStage(u, f, f?.label || want || u.rarity, { sw: 100, maxH: 124, attack: store.get('team.motion', 'idle') === 'attack' }));
     });
     const tier = D.shift.has(m.id) ? 'shift' : String(m.tier || '').startsWith('NV') ? 'nv' : 'star';
     return h('button.tslot', { type: 'button', 'data-type': types[0] || '', 'data-tier': tier, 'aria-label': `${isF ? 'Friend' : `Slot ${i + 1}`}: ${m.name} ${tierLabel(m.tier)}. Change or remove.`, onclick: () => openSlot(i) },
       h('span.tslot-n', label), m.pin ? h('span.tslot-pin', { title: 'Kept by auto-pick' }, 'Kept') : null,
       stage,
       h('span.tslot-name', m.name),
-      h('span.tslot-form', tierLabel(m.tier), !isF && !m.owned ? h('span.notmine', ' · not in box') : null,
+      h('span.tslot-form', tierLabel(m.tier),
         !isF && m.owned && isRes(m) ? h('span.notmine', ' · reserve') : null, !outBy(m) ? h('span.notmine', ' · not out yet') : null),
-      h('span.tslot-types', types.map(typePill)));
+      h('span.tslot-types', types.map(typePill)),
+      ...slotMore(m, isF));
   }
-  function drawFloor() {
+  // under the types (feedback 2026-12-13: the cards had an empty band): what the unit brings to this fight and how much
+  // it adds to the fit (the "why each unit" list, in short), where it comes from, and its stats at this form (no gear),
+  // the list at the card's foot so a row of cards lines up
+  let floorCtx = null;
+  function slotMore(m, isF) {
+    const out = [];
+    const f = floorCtx, k = f ? f.raw.indexOf(m) : -1;
+    if (f && k >= 0 && f.needs.length) {
+      const without = f.ms.filter((_, j) => j !== k);
+      const adds = Math.round(((f.full - score(without, f.needs, f.c)) / f.mx) * 100);
+      const bits = [];
+      for (const n of f.sorted) {
+        if (bits.length === 2) break;
+        if (meet(n, f.ms, f.c).s - meet(n, without, f.c).s < 0.15) continue;
+        if (n.k === 'dmg' && bits.some(x => / damage$/.test(x))) continue; // "Fire damage" already says it
+        const b = n.k === 'fam' ? fam(n.fam).label : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `${n.races[0]} killer`
+          : n.k === 'dmg' ? 'Damage' : n.k === 'neutral' ? 'Neutral damage' : n.k === 'reflect' ? 'Hits past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resist`
+          : n.k === 'has' || n.k === 'spell' || n.k === 'deal' ? 'Mission' : null;
+        if (b && !bits.includes(b)) bits.push(b);
+      }
+      out.push(h('span.tslot-brings', bits.length ? bits.join(' · ') : 'Backs up others'), h('span.tslot-fit', { 'data-low': adds > 0 ? null : '1' }, adds > 0 ? `+${adds}% fit` : 'adds little'));
+    }
+    out.push(h('span.tslot-own', { 'data-src': isF ? 'friend' : m.owned ? 'box' : 'none' }, isF ? 'Friend' : m.owned ? 'In your box' : 'Not owned'));
+    const sv = m.p.stats;
+    if (sv) out.push(h('span.tslot-stl', STATS.map((s, i) => h('span.tslot-stv', h('span.tslot-stk', s), h('span.tslot-stn', (sv[i] || 0).toLocaleString('en'))))));
+    return out;
+  }
+  function drawFloor(needs = needsNow(), c = ctxNow(needs)) {
     floorEl.classList.toggle('nobase', !store.get('unit.base', true)); // the same Base setting as the unit page
+    const raw = party(), ms = c.noMag ? raw.map(nmView) : raw;
+    floorCtx = { needs, c, raw, ms, full: score(ms, needs, c), mx: Math.max(1, maxOf(needs)), sorted: [...needs].sort((a, b) => b.w - a.w) };
     put(floorEl, ...st.slots.map((m, i) => slotCard(m, i)), slotCard(st.friend, 'f'));
   }
 

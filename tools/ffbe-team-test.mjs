@@ -751,6 +751,17 @@ if (process.argv.includes('--browser')) {
     await p.locator('dialog.texport button', { hasText: 'Close' }).click();
     await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
   });
+  await test('party cards: what each unit brings, its fit, where it comes from and its six stats; no unit reaches past its card', async () => {
+    await go(`ev=${EVS[2]}`); await auto();
+    const r = await p.evaluate(() => [...document.querySelectorAll('.tslot:not(.empty)')].map(s => {
+      const top = Math.min(...[...s.querySelectorAll('.tslot-stage img')].map(i => i.getBoundingClientRect()).filter(x => x.height).map(x => x.top));
+      return { brings: !!s.querySelector('.tslot-brings')?.textContent, fit: /fit|little/.test(s.querySelector('.tslot-fit')?.textContent || ''), own: !!s.querySelector('.tslot-own')?.textContent,
+        stats: s.querySelectorAll('.tslot-stv').length, inside: !Number.isFinite(top) || top >= s.getBoundingClientRect().top, h: s.getBoundingClientRect().height };
+    }));
+    assert.ok(r.length >= 5, 'cards: ' + r.length);
+    for (const c of r) assert.ok(c.brings && c.fit && c.own && c.stats === 6 && c.inside, JSON.stringify(c));
+    assert.ok(Math.max(...r.map(c => c.h)) < 400, 'card height ' + Math.max(...r.map(c => c.h)));
+  });
   await test('phone tab bar: one row along the bottom (its tabs sit in .nav-in, which carries the layout)', async () => {
     const r = await p.evaluate(() => {
       const nav = document.querySelector('nav.nav'), tabs = [...nav.querySelectorAll('.nav-in > a, .nav-in > button')].filter(x => x.offsetParent);

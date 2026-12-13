@@ -666,3 +666,10 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Reported (screenshot): on a phone, the bottom tab bar stacked its tabs in a column and covered half the screen.
 - [x] Cause: v1.0.30's CSS merge took upstream's tab bar layout, which sits on an inner `.nav-in` box, but main.js still put the tabs straight in `<nav>`. main.js now wraps them in `.nav-in`, as upstream does.
 - [x] Test: "phone tab bar: one row along the bottom" (fails without the fix). 73 passed. Checked Units, My Box, Team Builder, a unit, an event, Summons and Items at phone size, and the desktop side rail.
+
+## Phase 67: Team Builder party cards filled v1.0.32 (2026-12-13)
+- [x] Reported (screenshots): the party cards had a large empty band at the bottom since v1.0.30. Cause: the CSS merge took upstream's fixed card heights (322 px on phones), made for three rows of upstream's own that this fork's cards don't have.
+- [x] Mocked up four ways in the browser first (no gap; brings/fit/source; plus stats; units raised); chosen: units raised, brings/fit/source, the six stats as a list. Thick role-colored borders kept.
+- [x] **Cards:** the fixed heights are gone. Under the types: what the unit brings to the fight (the "why each unit" logic, two short labels), "+N% fit" or "adds little", In your box / Not owned / Friend (replaces "· not in box" after the rarity), and HP/MP/ATK/DEF/MAG/SPR at its form (no gear), pinned to the card's foot so a row lines up.
+- [x] **Units raised ~27 px:** the stage starts at the card's top (the slot number sits over its corner) and is 120 px instead of 135. `standStage` takes `maxH`: a unit or NV stand that would reach past it is scaled down from its base (only the tallest few).
+- [x] Cards are 319 px on a phone (322 before, now with the information), 346 with the tallest units, 299 on desktop. Test: "party cards: what each unit brings, …" (every card has the rows and six stats, no picture past its card's top).

@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.32",
+    "date": "2026-12-13",
+    "changes": [
+      "Team Builder party cards: the empty band at the bottom is gone. Each card now says what the unit brings to the fight (such as \"Status care · Raise\" or \"Dark resist\"), how much it adds to the party's fit, whether it is in your box, and lists its stats (HP, MP, ATK, DEF, MAG, SPR). The stats line up across each row.",
+      "The units stand higher on their cards. The few very tall ones (Fundamental Force, Thanksgiving Moogle…) are drawn a little smaller so they stay inside the card."
+    ]
+  },
+  {
     "version": "1.0.31",
     "date": "2026-12-13",
     "changes": [
