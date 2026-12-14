@@ -51,17 +51,19 @@ export function passivesOf(P, id, tier) {
 /* ---------- the fight, as gear sees it ---------- */
 // bosses: the current fight's bosses; c: the builder's context (res: element resistances, races, weak / resist sets)
 export function fightOf(bosses = [], c = {}) {
-  const els = {}, ails = new Set();
+  const els = {}, ails = new Set(), elW = {}, dmgW = [0, 0];
   let n = 0, phys = 0, mag = 0;
   for (const b of bosses) {
     const a = b.abil || {};
     n += a.n || 0; phys += (a.phys || 0) + (a.hyb || 0); mag += (a.mag || 0) + (a.hyb || 0);
     for (const [e, k] of Object.entries(a.els || {})) els[e] = (els[e] || 0) + k;
+    for (const [e, [o, l]] of Object.entries(a.elW || {})) { const x = (elW[e] ??= [0, 0]); x[0] += o; x[1] += l; }
+    if (a.dmgW) { dmgW[0] += a.dmgW[0]; dmgW[1] += a.dmgW[1]; }
     for (const x of a.ails || []) ails.add(x);
     if (a.death) ails.add('death');
   }
   const races = [...new Set([...bosses.flatMap(b => b.races || []), ...(c.races || [])])];
-  return { any: bosses.length > 0, races, els, n: Math.max(1, n), phys: phys + mag ? phys / (phys + mag) : 0.5, ails: [...ails],
+  return { any: bosses.length > 0, races, els, elW, dmgW, n: Math.max(1, n), phys: phys + mag ? phys / (phys + mag) : 0.5, ails: [...ails],
     res: c.res || null, weak: c.weak || new Set(), resist: c.resist || new Set() };
 }
 
@@ -124,6 +126,16 @@ export function condFx(its, wpn, pas = {}, unit = '') {
   return { on, low };
 }
 const elFactor = (e, f) => (f.res ? Math.min(2, Math.max(0.1, 1 - (f.res[e] || 0) / 100)) : f.weak.has(e) ? 1.25 : f.resist.has(e) ? 0.75 : 1);
+// the part of the damage this unit takes that comes in element e: each attack by how often it comes and how hard it hits
+// (fightOf's elW / dmgW). An attack on everybody hits this unit every time; one on a single unit lands on a tank (it covers
+// and provokes), and on anyone else about one time in five. Bosses read without that fall back on how many attacks carry it
+const ONE = { tank: 1 };
+export function elShare(f, e, role) {
+  const one = ONE[role] ?? 0.2, tot = (f.dmgW?.[0] || 0) * one + (f.dmgW?.[1] || 0);
+  if (!tot || !f.elW) return (f.els[e] || 0) / f.n;
+  const w = f.elW[e] || [0, 0];
+  return Math.min(1, (w[0] * one + w[1]) / tot);
+}
 function evaluate(rest, x, wpn, shield, U) {
   const { m, f, role, w } = U;
   const { on, low } = condFx(x ? [...rest.its, x] : rest.its, wpn, U.pas, U.m.key);
@@ -155,7 +167,7 @@ function evaluate(rest, x, wpn, shield, U) {
     const els = [...new Set(wpn.flatMap(wp => wp.els))];
     if (els.length) v += (role === 'hybrid' ? 0.6 : 1) * 2 * Math.log(els.reduce((a, e) => a + elFactor(e, f), 0) / els.length);
   }
-  for (const [e, k] of Object.entries(f.els)) v += (role === 'tank' ? 0.6 : 0.4) * (k / f.n) * Math.min(100, fx(`r~${e}`)) / 100;
+  for (const e of Object.keys(f.els)) v += (role === 'tank' ? 0.6 : 0.4) * elShare(f, e, role) * Math.min(100, fx(`r~${e}`)) / 100;
   for (const a of f.ails) v += 0.06 * Math.min(100, fx(`a~${a}`)) / 100;
   v += Math.min(100, fx('evP')) / 100 * f.phys * (role === 'tank' ? 0.6 : 0.2) + Math.min(100, fx('evM')) / 100 * (1 - f.phys) * (role === 'tank' ? 0.4 : 0.15);
   const tgt = fx('tgt');

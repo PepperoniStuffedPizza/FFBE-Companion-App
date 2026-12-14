@@ -483,6 +483,34 @@ await test('gear: Dearest Memories\' +1000 ATK counts for Richt only (its text s
   const richt = hitter({ name: 'Richt' }), other = hitter();
   near(Gr.optimize(richt, fightW({}), [sw, dm]).tot.ATK - Gr.optimize(other, fightW({}), [sw, dm]).tot.ATK, 1000, 'Richt gets +1000 ATK, others none');
 });
+await test('gear: elemental resistance weighs each element by the damage it brings: party-wide and harder attacks count more', () => {
+  // a Fire attack on everybody (3x, every turn) and an Ice attack on one unit (5x, every turn), and a non-elemental poke
+  const f = Gr.fightOf([{ races: [], abil: { n: 3, phys: 0, mag: 3, els: { fire: 1, ice: 1 }, elW: { fire: [0, 3], ice: [5, 0] }, dmgW: [7, 3], ails: [] } }]);
+  near(Gr.elShare(f, 'fire', 'phys'), 3 / (7 * 0.2 + 3), 'fire share for a hitter'); near(Gr.elShare(f, 'ice', 'phys'), 1 / 4.4, 'ice share for a hitter');
+  assert.ok(Gr.elShare(f, 'fire', 'phys') > Gr.elShare(f, 'ice', 'phys'), 'the party-wide attack should count more for a non-tank');
+  near(Gr.elShare(f, 'ice', 'tank'), 0.5, 'a tank takes the single-target Ice hit: 5 of 10');
+  // harder hits count more: the same two attacks, Fire twice as strong
+  const g = Gr.fightOf([{ races: [], abil: { n: 2, els: { fire: 1, ice: 1 }, elW: { fire: [0, 4], ice: [0, 2] }, dmgW: [0, 6], ails: [] } }]);
+  near(Gr.elShare(g, 'fire', 'heal'), 2 / 3); near(Gr.elShare(g, 'ice', 'heal'), 1 / 3);
+  // a hitter picks the Fire ring over the Ice ring here
+  const rings = [gi('Fire Ring', 'Accessory', 'Accessory', { fx: { 'r~fire': 50 } }), gi('Ice Ring', 'Accessory', 'Accessory', { fx: { 'r~ice': 50 } })];
+  const r = Gr.optimize(hitter(), f, rings);
+  assert.equal([r.set.A1?.name, r.set.A2?.name].filter(Boolean)[0], 'Fire Ring');
+  // old data with no damage weights: the share of attacks, as before
+  near(Gr.elShare(fightW({}, { els: { fire: 2 } }), 'fire', 'tank'), 2 / 4);
+});
+await test('boss data: every boss read with attacks has damage weights by element (elW) and in all (dmgW)', async () => {
+  const dir = path.join(DATA, 'team-events'); let n = 0, bad = [];
+  for (const fn of (await fs.readdir(dir)).slice(0, 200)) {
+    const d = JSON.parse(await fs.readFile(path.join(dir, fn), 'utf8'));
+    for (const b of (d.groups || []).flatMap(g => g.bosses || [])) {
+      if (!b.abil?.n) continue; n++;
+      if (!b.abil.elW || !Array.isArray(b.abil.dmgW)) bad.push(`${fn} ${b.name}`);
+      for (const [e, w] of Object.entries(b.abil.elW || {})) if (w[0] > b.abil.dmgW[0] + 1e-6 || w[1] > b.abil.dmgW[1] + 1e-6) bad.push(`${fn} ${b.name} ${e} over the total`);
+    }
+  }
+  assert.ok(n > 50, `${n} bosses`); assert.equal(bad.length, 0, bad.slice(0, 5).join('\n'));
+});
 await test('gear data: conditions read off item lines (types, named sets, weapon elements, doublehand kinds, low HP)', async () => {
   const T = await import('./ffbe-team.mjs');
   assert.deepEqual(T.gearEffects(['Increase HP by 30% when equipped with a light shield']), { 'c~T.Light Shield~pHP': 30 });

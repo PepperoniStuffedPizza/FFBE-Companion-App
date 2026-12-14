@@ -618,7 +618,7 @@ export function usage(abilities, pattern) {
   const most = Math.max(1, ...acts);
   for (const [n, v] of uses) uses.set(n, Math.min(v, acts.length ? most : 6));
   const order = [...uses.values()].reduce((a, v) => a + v, 0) > 0 || (normal > 0 && acts.length > 0);
-  const out = { P: { one: 0, all: 0, open: 0 }, M: { one: 0, all: 0, open: 0 }, order, top: [], normal: null };
+  const out = { P: { one: 0, all: 0, open: 0 }, M: { one: 0, all: 0, open: 0 }, order, top: [], normal: null, rate: {} };
   const by = new Map();
   const put = (k, where, v, name) => { out[k][where] += v; const id = k + where + name; by.set(id, { k, where, name, v: (by.get(id)?.v || 0) + v }); };
   const twice = n => abilities.filter(a => cleanWiki(a.name) === n && /damage/i.test(a.effect)).length || 1; // one name, two strengths (before and after a change)
@@ -626,6 +626,7 @@ export function usage(abilities, pattern) {
   for (const a of abilities) {
     const name = cleanWiki(a.name), eff = cleanWiki(a.effect), kind = cleanWiki(a.atk || a.dmg).toLowerCase();
     const n = (order ? uses.get(name) ?? .1 : 1) / twice(name);
+    out.rate[name] = n;
     cast += order ? uses.get(name) ?? 0 : 0;
     const type = /hybrid/.test(kind) ? ['P', 'M'] : /physical/.test(kind) ? ['P'] : /magic/.test(kind) ? ['M'] : [];
     if (!type.length || !/damage/i.test(eff)) continue;
@@ -689,6 +690,21 @@ function bossOf(box, abilities, pattern = [], form = '') {
   a.breaks = [...breaks];
   a.buffStats = [...buffStats];
   a.use = usage(abilities, pattern);
+  // how much of what the boss deals comes in each element, for the gear's elemental resistance: each damaging attack counts
+  // by how often it comes (use.rate) times how hard it hits (its damage multipliers, 2 when none is given), apart for attacks
+  // on one unit and on everybody: elW.fire = [one, all], dmgW = the same over every damaging attack (reported 2026-12-14)
+  a.elW = {}; a.dmgW = [0, 0];
+  for (const af of abilities) {
+    const eff = cleanWiki(af.effect), kind = cleanWiki(af.atk || af.dmg).toLowerCase(), tgt = cleanWiki(af.target).toLowerCase();
+    if (!(/physical|magic|hybrid|fixed/.test(kind) || /damage/i.test(eff)) || (/\bally\b|allies|self|caster|field/.test(tgt) && !/aoe|\bst\b/.test(tgt))) continue;
+    const mods = [...eff.matchAll(/damage \(([\d.]+)x/gi)].map(x => +x[1]), mod = Math.min(40, mods.length ? mods.reduce((x, y) => x + y, 0) : 2);
+    const v = (a.use.rate[cleanWiki(af.name)] ?? 1) * mod, w = /aoe|all/.test(tgt) ? 1 : 0;
+    a.dmgW[w] += v;
+    for (const e of ELEMENTS) if (new RegExp(e, 'i').test(cleanWiki(af.element))) (a.elW[e] ??= [0, 0])[w] += v;
+  }
+  for (const e in a.elW) a.elW[e] = a.elW[e].map(x => +x.toFixed(2));
+  a.dmgW = a.dmgW.map(x => +x.toFixed(2));
+  delete a.use.rate;
   return {
     name: (cleanWiki(f.name) || 'Boss') + (form ? ` (${form})` : ''), race: raceText, races: RACE_KEYS.filter(r => RACES[r].test(raceText)), level: cleanWiki(f.level),
     hp: num(String(f.hp || '').replace(/[^\d]/g, '')) || null, res, ail, other,

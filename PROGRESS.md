@@ -717,3 +717,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Asked: Dearest Memories' +1000 ATK should count for Richt only.
 - [x] tools/ffbe-team.mjs buildGear: a "(for X only)" inside an item's text marks the passive whose numbers all sit in that part with a `U.<unit>` condition (Dearest Memories' Short-Lived Days: `c~U.richt~fATK:1000`); the item's other passives stay for everyone. Only Dearest Memories matches today (the other mid-text "only" parts are nullifies, or name no unit).
 - [x] teamgear.js condFx takes the unit's key; reasons say "+1000 ATK (Richt only)". Test: the data row, condFx for Richt vs another unit, and +1000 ATK in Richt's totals only.
+
+## Phase 75: elemental resistance by damage, not attack count v1.0.41 (2026-12-14)
+- [x] Asked: give attacks that hit the whole party, or hit harder, more weight in elemental resistance.
+- [x] tools/ffbe-team.mjs bossOf: `abil.elW[e] = [one, all]` and `abil.dmgW = [one, all]`: every damaging attack by its use rate (usage(), now also `rate` per name, used at build and dropped) times its damage multipliers (2 when none given, capped 40), apart for one-target and party-wide attacks. Rebuilt team-events (871 files: only these fields added).
+- [x] teamgear.js `elShare(f, e, role)`: (one·t + all) for the element over the same for all damage, t = 1 for a tank (cover / provoke), 0.2 for anyone else; old data without weights falls back to attacks carrying the element / all attacks. The 0.6 tank / 0.4 other weights and the 100% cap are kept.
+- [x] Checked on four events, no page errors; resistances in suggestions 16 → 38 (Famfrit: Unsui Clothes, Water God's Protection). Tests: shares for party-wide vs single-target and harder hits, a hitter picks the Fire ring, fallback; every boss with attacks has elW/dmgW within its totals.

@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.41",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear: elemental resistance now follows the damage each element brings, not just how many attacks carry it. Each boss attack counts by how often it's used and how hard it hits; one that hits the whole party counts fully for everyone, and one aimed at a single unit counts fully for a tank and about a fifth for anyone else. Abilities that deal no damage no longer water it down. Famfrit's Water attacks, for example, now make Water resistance worth wearing."
+    ]
+  },
+  {
     "version": "1.0.40",
     "date": "2026-12-14",
     "changes": [
