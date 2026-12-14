@@ -127,21 +127,39 @@ function ctxOf(needs, ev, bosses = [], mis = []) {
   // the elements the bosses deal damage with, when their attacks were read (null: no fight, or no attacks to go by)
   const read = (bosses || []).filter(b => b.abil?.n);
   const els = read.length ? [...new Set(read.flatMap(b => Object.keys(b.abil.elW || b.abil.els || {})))] : null;
-  return { weak, resist, races, bonus, clear, res, els, noMag: mis.some(m => m.k === 'nomagic') };
+  // the elements an imperil helps with here: the bosses' weaknesses (the event's weak needs and negative resistances), or,
+  // with none listed, every element they don't resist; null without a fight to go by
+  const weakEls = [...new Set([...weak, ...(res ? Object.entries(res).filter(([, v]) => v < 0).map(([e]) => e) : [])])];
+  const impEls = weakEls.length ? weakEls : res ? (G.cfg.elements || []).map(e => e.id).filter(e => (res[e] || 0) <= 0) : null;
+  return { weak, resist, races, bonus, clear, res, els, impEls, noMag: mis.some(m => m.k === 'nomagic') };
 }
-// a member as it is for this fight: its Element resistance level counts only the elements the bosses hit with. Minfilia's
-// 70% Flame Guard made her Solid at it in Trial of the Creator, whose boss deals Light damage only (reported 2026-12-14)
+// a member as it is for this fight (f = ctxOf's { els, impEls }): its Element resistance level counts only the elements the
+// bosses hit with, and its Imperil only the elements they are weak to. Minfilia's 70% Flame Guard made her Solid at
+// resistance in Trial of the Creator, whose boss deals Light damage only, and Emperor Adel's Wind imperil stood for his
+// Imperil there, where Maxwell is weak to Dark (both reported 2026-12-14)
 const elCache = new WeakMap();
-const elLv = r => (r >= 100 ? 3 : r >= 50 ? 2 : r > 0 ? 1 : 0);
-export function fightView(m, els) {
-  if (!m || !els || !(m.p.lv.elres > 0)) return m;
-  const k = els.join(','), byEls = elCache.get(m) || new Map();
-  if (!byEls.has(k)) {
-    const lv = Math.min(m.p.lv.elres, elLv(Math.max(0, ...els.map(e => m.p.resEl?.[e] || 0))));
-    byEls.set(k, lv === m.p.lv.elres ? m : { ...m, p: { ...m.p, lv: { ...m.p.lv, elres: lv } } });
-    elCache.set(m, byEls);
+// the skill behind a unit's imperil on element e (the strongest): an enhancement's last step reads "Name +"
+export function impSkill(d, e) {
+  if (!d) return null;
+  const label = (G.cfg.elements || []).find(x => x.id === e)?.label || e, best = { p: 0, n: null };
+  const look = (name, effects) => { for (const t of effects || []) { const m = String(t).match(/reduce resistance to ([a-z ,]+?) by (\d+)%[^.]*enem/i); if (m && m[1].toLowerCase().split(/,|\band\b/).map(x => x.trim()).includes(label.toLowerCase()) && +m[2] > best.p) Object.assign(best, { p: +m[2], n: name }); } };
+  for (const s of d.skills || []) if (s.type !== 'Passive') look(s.name, s.effects);
+  for (const x of d.enhancements || []) look(`${x.skill} +`, x.steps?.at(-1)?.effects);
+  return best.n;
+}
+const elLv = r => (r >= 100 ? 3 : r >= 50 ? 2 : r > 0 ? 1 : 0), impLv = r => (r >= 125 ? 3 : r >= 75 ? 2 : r > 0 ? 1 : 0);
+export function fightView(m, f) {
+  const els = f?.els, imp = f?.impEls;
+  if (!m || (!(els && m.p.lv.elres > 0) && !(imp && m.p.lv.imperil > 0))) return m;
+  const k = `${els?.join(',')}|${imp?.join(',')}`, byF = elCache.get(m) || new Map();
+  if (!byF.has(k)) {
+    const lv = { ...m.p.lv };
+    if (els && lv.elres > 0) lv.elres = Math.min(lv.elres, elLv(Math.max(0, ...els.map(e => m.p.resEl?.[e] || 0))));
+    if (imp && lv.imperil > 0) lv.imperil = Math.min(lv.imperil, impLv(Math.max(0, ...imp.map(e => m.p.imp?.[e] || 0))));
+    byF.set(k, lv.elres === m.p.lv.elres && lv.imperil === m.p.lv.imperil ? m : { ...m, p: { ...m.p, lv } });
+    elCache.set(m, byF);
   }
-  return byEls.get(k);
+  return byF.get(k);
 }
 // how much of a unit's damage lands: its best element against the bosses' resistances (weak -100% doubles it,
 // resisted or immune keeps 30%: it may have other attacks); without listed resistances, weak / resisted needs
@@ -478,12 +496,12 @@ export async function teamView() {
   }
 
   // the fight's damage elements (ctxOf: els), kept from the last draw for the picker, swaps and job words
-  let curEls = null;
-  const fv = m => fightView(m, curEls);
+  let curEls = null, curFight = null;
+  const fv = m => fightView(m, curFight);
   function draw() {
     save();
     const needs = needsNow(), c = ctxNow(needs);
-    curEls = c.els;
+    curEls = c.els; curFight = { els: c.els, impEls: c.impEls };
     const ms = (c.noMag ? party().map(nmView) : party()).map(fv);
     drawStatus(needs, c, ms);
     drawFloor(needs, c);
@@ -747,7 +765,8 @@ export async function teamView() {
   // what one unit brings: each role at Light or better, with the effect line behind it
   async function bringsList(m0) {
     const m = fv(m0);
-    const notes = await load(`data/team/${m.id}.json`) || {};
+    const [notes0, ud] = await Promise.all([load(`data/team/${m.id}.json`), curFight?.impEls && m.p.lv.imperil > 0 ? load(unitFile(m.id)) : null]);
+    const notes = notes0 || {};
     const key = Object.keys(notes).find(k => k.split(' ').includes(m.tier));
     const why = key ? notes[key] : {};
     const fams = T.families.filter(f => (m.p.lv[f.id] || 0) > 0).sort((a, b) => m.p.lv[b.id] - m.p.lv[a.id]);
@@ -756,6 +775,8 @@ export async function teamView() {
       h('span.tbr-h', famIcon(f), h('b', f.label), pips(m.p.lv[f.id])),
       // in a fight, element resistance names the bosses' elements it covers, not its best buff for any element
       f.id === 'elres' && curEls ? h('span.tbr-w', `For this fight: ${curEls.filter(e => m.p.resEl?.[e]).map(e => `${elCfg(e).label} ${m.p.resEl[e]}%`).join(', ')}`)
+        // imperil: the bosses' weak elements it imperils, with the skill (an enhanced one as "Dark Sword +")
+        : f.id === 'imperil' && curFight?.impEls ? h('span.tbr-w', `For this fight: ${curFight.impEls.filter(e => m.p.imp?.[e]).map(e => `${elCfg(e).label} ${m.p.imp[e]}%${impSkill(ud, e) ? ` (${impSkill(ud, e)})` : ''}`).join(', ')}`)
         : why[f.id] ? h('span.tbr-w', why[f.id]) : null,
       f.id === 'pdps' || f.id === 'mdps' ? h('span.tbr-w.dim', `Damage power ${f.id === 'pdps' ? m.p.powP : m.p.powM} of 100 (a rough guide)${(f.id === 'pdps' ? m.p.elsP : m.p.elsM).length ? ` · ${(f.id === 'pdps' ? m.p.elsP : m.p.elsM).map(e => elCfg(e).label).join(', ')}` : ''}`) : null)),
     m.p.imb.length ? h('li', h('span.tbr-w', `Imbues: ${m.p.imb.map(e => elCfg(e).label).join(', ')}`)) : null,

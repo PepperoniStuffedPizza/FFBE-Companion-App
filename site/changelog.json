@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.46",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder: in an event, a unit's Imperil counts only the elements the bosses are weak to (or, with no weakness listed, the ones they don't resist), and names the skill. Against Maxwell (weak to Dark) Emperor Adel now reads \"For this fight: Dark 130% (Dark Sword +)\", not his Wind imperil from Cold Weapon +. A unit that only imperils other elements counts as none there; the coverage list, job words and picker follow."
+    ]
+  },
+  {
     "version": "1.0.45",
     "date": "2026-12-14",
     "changes": [
