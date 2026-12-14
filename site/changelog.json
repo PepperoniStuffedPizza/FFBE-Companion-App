@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.42",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear, tanks: reaching 100% on the bosses' elements is now a goal (it shuts the element out), and resistance up to 150% counts a little as a buffer against imperil, but only while the tank keeps enough to take the other hits: at least 90% of the HP, DEF and SPR it could have with no resistance at all (DEF as far as the bosses hit physically, SPR as far as they hit with magic). A tank that would have to give up more stays below 100%."
+    ]
+  },
+  {
     "version": "1.0.41",
     "date": "2026-12-14",
     "changes": [

@@ -167,7 +167,14 @@ function evaluate(rest, x, wpn, shield, U) {
     const els = [...new Set(wpn.flatMap(wp => wp.els))];
     if (els.length) v += (role === 'hybrid' ? 0.6 : 1) * 2 * Math.log(els.reduce((a, e) => a + elFactor(e, f), 0) / els.length);
   }
-  for (const e of Object.keys(f.els)) v += (role === 'tank' ? 0.6 : 0.4) * elShare(f, e, role) * Math.min(100, fx(`r~${e}`)) / 100;
+  if (!U.noRes) for (const e of Object.keys(f.els)) {
+    const r = fx(`r~${e}`), sh = elShare(f, e, role);
+    // a tank: 100% shuts the element out (a step worth reaching), and up to 150% is a buffer against the boss's imperil
+    v += role === 'tank' ? sh * (0.6 * Math.min(100, r) / 100 + (r >= 100 ? 0.25 : 0) + 0.1 * Math.max(0, Math.min(150, r) - 100) / 50)
+      : 0.4 * sh * Math.min(100, r) / 100;
+  }
+  // a tank keeps enough HP, DEF and SPR for the hits resistance doesn't stop (optimize: floor)
+  if (U.floor) for (const s of ['HP', 'DEF', 'SPR']) if (U.floor[s] > 0 && tot[s] < U.floor[s]) v -= 40 * (1 - tot[s] / U.floor[s]) * (s === 'HP' ? 1 : s === 'DEF' ? f.phys : 1 - f.phys);
   for (const a of f.ails) v += 0.06 * Math.min(100, fx(`a~${a}`)) / 100;
   v += Math.min(100, fx('evP')) / 100 * f.phys * (role === 'tank' ? 0.6 : 0.2) + Math.min(100, fx('evM')) / 100 * (1 - f.phys) * (role === 'tank' ? 0.4 : 0.15);
   const tgt = fx('tgt');
@@ -199,7 +206,7 @@ export function optimize(m, f, items, pas = {}, o = {}) {
   const ofSlot = { weapon: mine.filter(x => x.slot === 'Weapon' && can.has(x.type)), shield: mine.filter(x => x.slot === 'Shield' && can.has(x.type)),
     Head: mine.filter(x => x.slot === 'Head' && can.has(x.type)), Body: mine.filter(x => x.slot === 'Body' && can.has(x.type)),
     acc: mine.filter(x => x.slot === 'Accessory'), mat: mine.filter(x => x.slot === 'Materia') };
-  const role = roleOf(m), U = { m, f, role, w: weights(role, m, f), pas };
+  const role = roleOf(m), U = { m, f, role, w: weights(role, m, f), pas, noRes: !!o.noRes, floor: o.floor || null };
   const innateDW = (m.u.kit || []).includes('trait|Dual Wield') || !!pas.dw;
   // mode: 'shield' (a shield or nothing in the left hand), 'free' (left hand kept empty: doublehand), 'dual' (two weapons)
   // grant: the item that lets a unit without the trait hold two weapons (kept in its slot for that try)
@@ -262,7 +269,19 @@ export function optimize(m, f, items, pas = {}, o = {}) {
   const grants = innateDW ? [null] : [...mine.filter(x => x.dw && x.slot === 'Materia').sort((a, b) => Object.keys(a.fx).length - Object.keys(b.fx).length).slice(0, 1),
     ...mine.filter(x => x.dw && x.slot === 'Accessory').map(x => [x, evaluate(sumOf([x]), null, [], false, U).v]).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([x]) => x)];
   const tries = [run('shield'), run('free'), ...(dualOk ? grants.map(g => run('dual', g)) : [])].filter(Boolean);
-  return tries.reduce((a, b) => (b.v > a.v + 1e-6 ? b : a));
+  const best = tries.reduce((a, b) => (b.v > a.v + 1e-6 ? b : a));
+  // a tank goes for 100%+ on the bosses' elements only while it keeps enough to take their other hits: first the set built
+  // with no resistance at all says how much HP, DEF and SPR the unit can reach; then the set that values resistance may give
+  // up at most a tenth of HP, and of DEF / SPR as far as the bosses hit physically / magically (reported 2026-12-14)
+  if (role !== 'tank' || o.noRes || o.floor || !Object.keys(f.els).length) return best;
+  const plain = optimize(m, f, items, pas, { ...o, noRes: true }), base = plain.tot;
+  const floor = { HP: 0.9 * (base.HP || 0), DEF: 0.9 * (base.DEF || 0), SPR: 0.9 * (base.SPR || 0) };
+  // coordinate ascent can stick: the sets found with and without the floor, and without resistance, are scored alike
+  const Uf = { ...U, floor }, score = r => {
+    const all = SLOTS.map(([k]) => r.set[k]).filter(Boolean), wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon');
+    return { ...r, ...evaluate(sumOf(all), null, wpn, !!(r.set.L && r.set.L.slot === 'Shield'), Uf), floor };
+  };
+  return [optimize(m, f, items, pas, { ...o, floor }), best, plain].map(score).reduce((a, b) => (b.v > a.v + 1e-6 ? b : a));
 }
 
 /* ---------- what an item brings, in words ---------- */

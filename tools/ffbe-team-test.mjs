@@ -511,6 +511,23 @@ await test('boss data: every boss read with attacks has damage weights by elemen
   }
   assert.ok(n > 50, `${n} bosses`); assert.equal(bad.length, 0, bad.slice(0, 5).join('\n'));
 });
+await test('gear: a tank reaches 100% on the boss\'s element when it can keep its HP and DEF, and won\'t trade them away for it', () => {
+  const tank = () => { const t = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat', 'equip|Heavy Armor'] }); t.p.stats = [6000, 200, 150, 300, 100, 250]; return t; };
+  // every boss attack is a physical Fire hit on the whole party
+  const f = Gr.fightOf([{ races: [], abil: { n: 2, phys: 2, mag: 0, els: { fire: 2 }, elW: { fire: [0, 4] }, dmgW: [3, 4], ails: [] } }]);
+  // cheap resistance: two 50% Fire rings next to a small HP ring: it takes both and gets to 100%
+  const cheap = [gi('Fire Ring', 'Accessory', 'Accessory', { fx: { 'r~fire': 50 } }), gi('Fire Band', 'Accessory', 'Accessory', { fx: { 'r~fire': 50 } }), gi('HP Ring', 'Accessory', 'Accessory', { fx: { pHP: 5 } })];
+  const r1 = Gr.optimize(tank(), f, cheap);
+  assert.deepEqual([r1.set.A1?.name, r1.set.A2?.name].sort(), ['Fire Band', 'Fire Ring'], 'did not go for 100% Fire');
+  assert.ok(r1.floor && r1.tot.HP >= r1.floor.HP - 1e-6, 'fell below its HP floor');
+  // costly resistance: the only Fire gear is armor that gives up a third of its HP and DEF: it keeps the HP and DEF armor
+  const costly = [gi('Flame Mail', 'Body', 'Heavy Armor', { fx: { 'r~fire': 100 } }), gi('Fortress', 'Body', 'Heavy Armor', { st: [0, 0, 0, 150, 0, 0], fx: { pHP: 40 } })];
+  const r2 = Gr.optimize(tank(), f, costly);
+  assert.equal(r2.set.Body?.name, 'Fortress', 'gave up its HP and DEF for resistance');
+  // and when the trade is small (a little DEF), the resistance wins
+  const small = [gi('Flame Mail', 'Body', 'Heavy Armor', { st: [0, 0, 0, 140, 0, 0], fx: { 'r~fire': 100 } }), gi('Fortress', 'Body', 'Heavy Armor', { st: [0, 0, 0, 150, 0, 0] })];
+  assert.equal(Gr.optimize(tank(), f, small).set.Body?.name, 'Flame Mail', 'skipped 100% Fire for 10 DEF');
+});
 await test('gear data: conditions read off item lines (types, named sets, weapon elements, doublehand kinds, low HP)', async () => {
   const T = await import('./ffbe-team.mjs');
   assert.deepEqual(T.gearEffects(['Increase HP by 30% when equipped with a light shield']), { 'c~T.Light Shield~pHP': 30 });
