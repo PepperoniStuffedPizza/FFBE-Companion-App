@@ -303,6 +303,17 @@ await test('gear: one level of a "Not stackable" line per unit (Adventurer V, no
   assert.equal(Gr.famOf('Samantha Soul IV', true), Gr.famOf('Samantha Soul I', true));
   assert.notEqual(Gr.famOf('Ether Veiler V', false), Gr.famOf('Ether Veiler I', false));
 });
+await test('gear data: a line with two boosts counts both ("HP by 40% and DEF and SPR by 20%": Wandering Warrior)', async () => {
+  const { splitBoosts } = await import(pathToFileURL(path.join(ROOT, 'tools/ffbe-team.mjs')));
+  assert.deepEqual(splitBoosts('Increase HP by 40% and DEF and SPR by 20%'), ['Increase HP by 40%', 'Increase DEF and SPR by 20%']);
+  assert.deepEqual(splitBoosts('Increase ATK by 200% and DEF, SPR, HP and MP by 60%'), ['Increase ATK by 200%', 'Increase DEF, SPR, HP and MP by 60%']);
+  assert.deepEqual(splitBoosts('Increase MP by 3000 and MAG by 1000'), ['Increase MP by 3000', 'Increase MAG by 1000']);
+  assert.deepEqual(splitBoosts('Increase SPR by 40%'), ['Increase SPR by 40%']);
+  const g = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/team-gear.json'), 'utf8')), F = k => g.fields.indexOf(k);
+  const ww = Object.values(g.rows).find(r => r[F('name')] === 'Wandering Warrior');
+  assert.equal(ww[F('fx')], 'pHP:40,pDEF:20,pSPR:20,a~paralyze:100');
+  assert.ok(ww[F('flags')].includes('u'), 'Wandering Warrior is Not stackable');
+});
 await test('gear: an ability and its + step are never both on one unit', () => {
   const set = pick(hitter(), fightW({}), [gi('Power+', 'Materia', 'Materia', { fx: { pATK: 30 } }), gi('Power++', 'Materia', 'Materia', { fx: { pATK: 40 } })]);
   const mats = ['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean);

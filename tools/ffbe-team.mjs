@@ -1263,10 +1263,18 @@ const WEAPON_WORD = { dagger: 'Short Sword', 'short sword': 'Short Sword', sword
   gun: 'Gun', mace: 'Mace', 'fist weapon': 'Fist Weapon', fist: 'Fist Weapon' };
 const SLOT = { Weapon: 'Weapon', Shield: 'Shield', Headgear: 'Head', Chest: 'Body', Accessory: 'Accessory' };
 const gearStatList = t => t.replace(/\band\b/g, ',').split(',').map(x => x.trim().toUpperCase()).filter(x => GEAR_STATS.includes(x));
+// "Increase HP by 40% and DEF and SPR by 20%" is two boosts in one line: split into "Increase HP by 40%" and "Increase DEF
+// and SPR by 20%" (an ending such as "when equipped with a sword" goes with each part). Without this, 204 item lines
+// (Wandering Warrior, Battler…) and 1,401 lines of units' own passives ("ATK by 200% and DEF, SPR, HP and MP by 60%")
+// counted for nothing (reported 2026-12-14)
+export const splitBoosts = e => {
+  const m = e.match(/^Increase ([A-Z][A-Z ,and]*?) by (\d+%?) and ([A-Z][A-Z ,and]*?) by (\d+%?)(.*)$/);
+  return m ? [`Increase ${m[1]} by ${m[2]}${m[5]}`, ...splitBoosts(`Increase ${m[3]} by ${m[4]}${m[5]}`)] : [e];
+};
 function gearEffects(lines) {
   const fx = {};
   const add = (k, v) => { fx[k] = (fx[k] || 0) + v; };
-  for (const raw of lines) {
+  for (const raw of lines.flatMap(l => splitBoosts(String(l).trim()))) {
     const e = raw.trim();
     if (/for (one|\d+) turns?|to all allies|to one ally|at the start|when (hp|hit|attacked)|enemies|on brave-shift/i.test(e)) continue;
     let m;

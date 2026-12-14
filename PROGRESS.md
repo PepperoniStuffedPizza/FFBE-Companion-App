@@ -686,3 +686,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Cause: per unit, the optimizer kept items apart by name (and "+" steps), so the numbered levels of a line counted as different items; the unique flag was read but never used.
 - [x] Fix: `famOf` (teamgear.js) folds the numbered levels of a unique materia's line into one (Adventurer…Adventurer V, Samantha Soul I-IV, SOLDIER's Expertise I-II); non-unique lines (Ether Veiler I-V) keep their levels. The gear build also marks as unique the 12 materia whose text says "Not stackable" but weren't flagged (594 unique in all).
 - [x] Checked on five events: every unit now holds Adventurer V alone. Test: "one level of a Not stackable line per unit".
+
+## Phase 70: two boosts in one line v1.0.36 (2026-12-14)
+- [x] Asked: does Wandering Warrior pass the once-per-unit check? Yes (unique, "Not stackable", one level). Found on the way: its HP +40% / DEF and SPR +20% were missing.
+- [x] Cause: `gearEffects` read "Increase X by N%" with one "by" per line; "Increase HP by 40% and DEF and SPR by 20%" matched nothing. 204 item lines (159 materia, 45 equipment) and 1,401 lines of units' own passives were lost.
+- [x] Fix: `splitBoosts` splits such a line into its parts (an ending like "when equipped with…" goes with each). Rebuilt units (passives: 1,065 of 1,746 forms changed) and gear (4,767 -> 4,854 items: 87 materia that had counted for nothing; 167 with new effects).
+- [x] Compared old vs new data on the same parties (service worker blocked, else it serves the new files): Gilgamesh Chronicle Battle, Charlotte HP 35,090 -> 37,890, Bartz ATK 10,980 -> 11,835, Galuf HP 31,605 -> 32,605, Faris MAG 7,656 -> 8,600. On an older event, tanks trade HP for DEF/SPR (Wilhelm's materia: HP 60% SPR 40% -> HP 40% DEF 80% SPR 60%). Test: "a line with two boosts counts both".

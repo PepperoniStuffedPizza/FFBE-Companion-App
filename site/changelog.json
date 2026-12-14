@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.36",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear: a materia or item that boosts two groups of stats in one line (\"HP by 40% and DEF and SPR by 20%\") now counts both. Before, the whole line was skipped: Wandering Warrior counted only for its paralysis immunity, and 87 materia such as Battler and Persistence counted for nothing.",
+      "The same goes for units' own passives: on 1,065 unit forms, big stat passives such as \"ATK by 200% and DEF, SPR, HP and MP by 60%\" now count toward the game's stat caps, so the gear suggested for them fits better (for example, Warrior of Light Bartz's ATK 10,980 to 11,835 on the Gilgamesh Chronicle Battle)."
+    ]
+  },
+  {
     "version": "1.0.35",
     "date": "2026-12-14",
     "changes": [
