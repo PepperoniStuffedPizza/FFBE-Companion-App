@@ -675,3 +675,8 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Cards are 319 px on a phone (322 before, now with the information), 346 with the tallest units, 299 on desktop. Test: "party cards: what each unit brings, …" (every card has the rows and six stats, no picture past its card's top).
 - [x] v1.0.33: reported, the cards on a wide screen were too wide (six stretched across 1,280 px). `.tfloor` columns now go no wider than 130 px and are centred; a phone's (about 113 px) are unchanged.
 - [x] Test: Export to save with Christmas Thief Xon. A made-up save with Xon in its roster is imported; the Team Builder shows him "In your box" on the Exvius Offline side, the export dialog lists him, and the new save's party slot holds his copy (checksum and checkState pass). 75 passed.
+
+## Phase 68: Export to save leader fix v1.0.34 (2026-12-14)
+- [x] Reported: after importing an exported save, several units of the party showed as leader; picking a leader in the game fixed it.
+- [x] Cause: `writeParty` wrote member_type 1 for the leader and 0 for the rest. The game uses 0 for the leader and 1 for everyone else: the parties the game itself set in a real save hold exactly one 0 (checked by counting member types only), and Exvius Offline's starting party gives 0 to Rain, the game's first leader. The old unit test asserted the wrong way round.
+- [x] Fix: leader 0, the others 1. Tests: writeParty's order check flipped, and the Export to save page test now checks the exported party has exactly one member_type 0.

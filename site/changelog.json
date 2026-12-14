@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.34",
+    "date": "2026-12-14",
+    "changes": [
+      "Fixed: a party sent to Exvius Offline with Export to save showed four of its units as leader. The export marked the leader the opposite way from the game. Now only the leader you picked in the Team Builder is the leader. If you already imported such a save, choosing a leader in the game fixes that party, as you found."
+    ]
+  },
+  {
     "version": "1.0.33",
     "date": "2026-12-13",
     "changes": [

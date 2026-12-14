@@ -486,7 +486,7 @@ invEq.push({ item_id: +ribbon, count: 1 });
 const invM = ownedItems.filter(x => x.slot === 'Materia').map(x => ({ item_type: 22, item_id: +x.key.slice(1), count: 1 + Math.floor(rr() * 2) }));
 const save0 = { version: 2, meta: { client_build: 'test' }, identity: { handle_name: 'Rain' }, rank: { level: 250 }, currencies: { gil: 1, lapis_free: 0, lapis_paid: 0 },
   inventory: { items: [{ item_type: 23, item_id: 180, count: 10 }, ...invM], carry_items: [], equipment: invEq },
-  party: { active_deck: 0, decks: Array.from({ length: 10 }, (_, i) => ({ id: i, name: `Party ${i + 1}`, members: i ? [] : [{ member_type: 1, disp_order: 0, instance_id: roster[4].instance_id }] })) },
+  party: { active_deck: 0, decks: Array.from({ length: 10 }, (_, i) => ({ id: i, name: `Party ${i + 1}`, members: i ? [] : [{ member_type: 0, disp_order: 0, instance_id: roster[4].instance_id }] })) },
   progress: { cleared_missions: [], cleared_challenges: {} }, roster, counts: { unit: roster.length, storage: 0 }, beasts: [], beast_decks: {} };
 const CLIENTF = ['client/gamedata.xml', 'client/Cocos2dxPrefsFile.xml', 'client/auth.xml', 'client/LKCBK.dat'];
 const clientBytes = Object.fromEntries(CLIENTF.map((k, i) => [k, crypto.randomBytes(200 + 100 * i)]));
@@ -541,7 +541,7 @@ await test('save export: the app\'s own save reader verifies the new zip and sho
 await test('save export: Exvius Offline\'s save rules hold (slots 1-6, known ids, decks, leader, counts), owned only and adding', () => {
   assert.deepEqual(A.issues, []); assert.deepEqual(B.issues, []);
   const d = A.next.party.decks.find(x => x.id === 3);
-  assert.deepEqual(d.members.map(m => [m.disp_order, m.member_type]), [[0, 0], [1, 1], [2, 0], [3, 0]], 'leader is the second unit');
+  assert.deepEqual(d.members.map(m => [m.disp_order, m.member_type]), [[0, 1], [1, 0], [2, 1], [3, 1]], 'leader (member_type 0, as the game writes it) is the second unit, the rest 1');
 });
 await test('save export: owned only never wears more copies than the save owns, and adds nothing', () => {
   assert.deepEqual(A.plan.add, {});
@@ -745,6 +745,7 @@ if (process.argv.includes('--browser')) {
       assert.deepEqual(SV.checkState(camp, save0, known), []);
       const deck = camp.party.decks.find(d => d.members.length === inSave.length && d.id !== 0);
       assert.ok(deck, 'no party slot holds the exported party');
+      assert.equal(deck.members.filter(m => m.member_type === 0).length, 1, 'exactly one leader (member_type 0)');
     }
     assert.deepEqual(JSON.parse(a.get('campaign.json')).inventory.items, save0.inventory.items, 'owned only changed the materia list');
     assert.ok((await p.locator('.tx-added').count()) > 0, 'adding added nothing');

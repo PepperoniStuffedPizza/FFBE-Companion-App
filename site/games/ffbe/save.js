@@ -162,7 +162,7 @@ export async function parse(files, map, tools) {
      (player_state.equip_item_rows); owned materia = the inventory.items row of type 22 (materia_rows). Its equip
      action refuses more wearers than copies, and before changing gear it first writes the worn copies into
      inventory.equipment (_retain_owned_equipment) so none is lost: the export does the same.
-   - a deck holds at most 5 members (disp_order 0-4, member_type 1 = leader); the friend is never stored.
+   - a deck holds at most 5 members (disp_order 0-4, member_type 0 = the leader, 1 = the others: what the game writes, one 0 per party); the friend is never stored.
    - on load, an equipment id missing from its F_EQUIP_ITEM_MST makes it refuse the whole save, so items are only
      ever added from data/eo-items.json (its own lists). */
 const SLOT_NO = { R: '1', L: '2', Head: '3', Body: '4', A1: '5', A2: '6' };
@@ -224,11 +224,12 @@ export function writeParty(s0, plan) {
     const slots = arr(r.materia, 6).length;
     if (slots) r.materia = MATERIA_SLOTS.slice(0, slots).map(k => (m.set[k] ? m.set[k].slice(1) : '0'));
   }
-  // 4. the deck: these units in order, the first as leader
+  // 4. the deck: these units in order. The leader is member_type 0 and everyone else 1, as the game writes it (a party
+  //    set in the game has a single 0). Until v1.0.34 this was the other way round, so four units showed as leader.
   const deck = s.party.decks.find(d => isObj(d) && String(d.id) === String(plan.deck));
   if (!deck) throw new Error('That party slot is not in this save.');
   const lead = plan.lead >= 0 && plan.lead < Math.min(5, plan.members.length) ? plan.lead : 0;
-  deck.members = plan.members.slice(0, 5).map((m, i) => ({ member_type: i === lead ? 1 : 0, disp_order: i, instance_id: byIid.get(m.iid).instance_id }));
+  deck.members = plan.members.slice(0, 5).map((m, i) => ({ member_type: i === lead ? 0 : 1, disp_order: i, instance_id: byIid.get(m.iid).instance_id }));
   return s;
 }
 // the checks Exvius Offline runs (import, load, equip), applied to the new state before it is written.
