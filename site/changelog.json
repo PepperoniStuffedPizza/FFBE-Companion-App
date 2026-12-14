@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.43",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder: in an event, a unit's Element resistance counts only the elements the bosses deal damage with. A Fire guard no longer makes a unit look good against a boss that only uses Light. The unit's details say what it covers in this fight (\"For this fight: Light 70%\"), and the coverage list, job words and picker follow. Minfilia stays Solid in Trial of the Creator through Shining Guard (Light), not Flame Guard."
+    ]
+  },
+  {
     "version": "1.0.42",
     "date": "2026-12-14",
     "changes": [

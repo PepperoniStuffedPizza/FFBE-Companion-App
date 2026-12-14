@@ -124,7 +124,24 @@ function ctxOf(needs, ev, bosses = [], mis = []) {
     const tot = withRes.reduce((a, b) => a + (b.hp || 1), 0);
     for (const b of withRes) for (const [e, v] of Object.entries(b.res)) res[e] = (res[e] || 0) + (v === 'null' ? 100 : +v || 0) * (b.hp || 1) / tot;
   }
-  return { weak, resist, races, bonus, clear, res, noMag: mis.some(m => m.k === 'nomagic') };
+  // the elements the bosses deal damage with, when their attacks were read (null: no fight, or no attacks to go by)
+  const read = (bosses || []).filter(b => b.abil?.n);
+  const els = read.length ? [...new Set(read.flatMap(b => Object.keys(b.abil.elW || b.abil.els || {})))] : null;
+  return { weak, resist, races, bonus, clear, res, els, noMag: mis.some(m => m.k === 'nomagic') };
+}
+// a member as it is for this fight: its Element resistance level counts only the elements the bosses hit with. Minfilia's
+// 70% Flame Guard made her Solid at it in Trial of the Creator, whose boss deals Light damage only (reported 2026-12-14)
+const elCache = new WeakMap();
+const elLv = r => (r >= 100 ? 3 : r >= 50 ? 2 : r > 0 ? 1 : 0);
+export function fightView(m, els) {
+  if (!m || !els || !(m.p.lv.elres > 0)) return m;
+  const k = els.join(','), byEls = elCache.get(m) || new Map();
+  if (!byEls.has(k)) {
+    const lv = Math.min(m.p.lv.elres, elLv(Math.max(0, ...els.map(e => m.p.resEl?.[e] || 0))));
+    byEls.set(k, lv === m.p.lv.elres ? m : { ...m, p: { ...m.p, lv: { ...m.p.lv, elres: lv } } });
+    elCache.set(m, byEls);
+  }
+  return byEls.get(k);
 }
 // how much of a unit's damage lands: its best element against the bosses' resistances (weak -100% doubles it,
 // resisted or immune keeps 30%: it may have other attacks); without listed resistances, weak / resisted needs
@@ -460,9 +477,14 @@ export async function teamView() {
     if (EV) await evIndex(); // its start date and server, for the date filter
   }
 
+  // the fight's damage elements (ctxOf: els), kept from the last draw for the picker, swaps and job words
+  let curEls = null;
+  const fv = m => fightView(m, curEls);
   function draw() {
     save();
-    const needs = needsNow(), c = ctxNow(needs), ms = c.noMag ? party().map(nmView) : party();
+    const needs = needsNow(), c = ctxNow(needs);
+    curEls = c.els;
+    const ms = (c.noMag ? party().map(nmView) : party()).map(fv);
     drawStatus(needs, c, ms);
     drawFloor(needs, c);
     drawCtl();
@@ -498,7 +520,7 @@ export async function teamView() {
     const label = isF ? T.friend.label : String(i + 1);
     if (!m) return h('button.tslot.empty', { type: 'button', 'aria-label': isF ? 'Add a friend unit' : `Add a unit to slot ${i + 1}`, onclick: () => openPicker(i) },
       h('span.tslot-n', label), h('span.tslot-plus', { 'aria-hidden': 'true' }, '+'), h('span.tslot-add', isF ? 'Friend unit' : 'Add unit'));
-    const types = typesOf(m.p);
+    const types = typesOf(fv(m).p);
     // the unit on its form's stand, as on the Account party: its idle animation, or (the Idle | Attack switch above the
     // party) its basic attack played once, then its battle-ready stance. The icon shows until the unit's
     // file has loaded.
@@ -717,13 +739,14 @@ export async function teamView() {
         img(x.u.icon, '', { w: 56, h: 38, cls: 'uic' }),
         h('span.tp-t', h('b', x.name), h('span.dim', ` ${tierLabel(x.tier)}`), !isF && readBox().units[x.id] && st.pool === 'all' ? h('span.tp-mine', 'In box') : null,
           // its job, so a swap that changes the party's shape (a damage dealer for a support) shows at a glance
-          h('span.talts-types', typesOf(x.p).map(typePill)),
+          h('span.talts-types', typesOf(fv(x).p).map(typePill)),
           h('span.talts-d.small', d.gain.map(t => h('span.talts-g', `+${t}`)), d.lose.map(t => h('span.talts-x', `−${t}`)), !d.gain.length && !d.lose.length ? h('span.dim', 'Covers the same needs') : null)),
         h('span.tp-gain', { title: 'The fit with this unit instead' }, `${d.fit}%`, df ? h('span.dim.small', ` ${df > 0 ? '+' : '−'}${Math.abs(df)}`) : null)));
       })));
   }
   // what one unit brings: each role at Light or better, with the effect line behind it
-  async function bringsList(m) {
+  async function bringsList(m0) {
+    const m = fv(m0);
     const notes = await load(`data/team/${m.id}.json`) || {};
     const key = Object.keys(notes).find(k => k.split(' ').includes(m.tier));
     const why = key ? notes[key] : {};
@@ -731,7 +754,9 @@ export async function teamView() {
     if (!fams.length) return h('p.dim', 'No team role was read from its skills.');
     return h('ul.tbr', fams.map(f => h('li',
       h('span.tbr-h', famIcon(f), h('b', f.label), pips(m.p.lv[f.id])),
-      why[f.id] ? h('span.tbr-w', why[f.id]) : null,
+      // in a fight, element resistance names the bosses' elements it covers, not its best buff for any element
+      f.id === 'elres' && curEls ? h('span.tbr-w', `For this fight: ${curEls.filter(e => m.p.resEl?.[e]).map(e => `${elCfg(e).label} ${m.p.resEl[e]}%`).join(', ')}`)
+        : why[f.id] ? h('span.tbr-w', why[f.id]) : null,
       f.id === 'pdps' || f.id === 'mdps' ? h('span.tbr-w.dim', `Damage power ${f.id === 'pdps' ? m.p.powP : m.p.powM} of 100 (a rough guide)${(f.id === 'pdps' ? m.p.elsP : m.p.elsM).length ? ` · ${(f.id === 'pdps' ? m.p.elsP : m.p.elsM).map(e => elCfg(e).label).join(', ')}` : ''}`) : null)),
     m.p.imb.length ? h('li', h('span.tbr-w', `Imbues: ${m.p.imb.map(e => elCfg(e).label).join(', ')}`)) : null,
     Object.keys(m.p.imp).length ? h('li', h('span.tbr-w', `Imperils: ${Object.entries(m.p.imp).map(([e, p]) => `${elCfg(e).label} ${p}%`).join(', ')}`)) : null,
@@ -759,13 +784,13 @@ export async function teamView() {
       const res = reserves(), cut = cutoff(), n0 = pool.length;
       pool = narrow(pool, isF, res, cut);
       const gone = n0 - pool.length;
-      if (type) pool = pool.filter(m => typesOf(m.p, 3).includes(type));
+      if (type) pool = pool.filter(m => typesOf(fv(m).p, 3).includes(type));
       const base = score(others(), needs, c);
       const taken = new Set(others().filter(m => !m.friend).map(m => m.key));
       let list;
       if (q.trim()) {
         const by = new Map(pool.map(m => [m.id, m]));
-        list = search(pool.map(m => ({ id: m.id, name: m.name, words: [m.u.role, ...typesOf(m.p, 3)] })), q).map(r => by.get(r.entry.id));
+        list = search(pool.map(m => ({ id: m.id, name: m.name, words: [m.u.role, ...typesOf(fv(m).p, 3)] })), q).map(r => by.get(r.entry.id));
       } else {
         list = pool.map(m => [m, score([...others(), isF ? { ...m, friend: true } : m], needs, c) - base]).sort((a, b) => b[1] - a[1] || b[0].pow - a[0].pow).map(([m]) => m);
       }
@@ -782,7 +807,7 @@ export async function teamView() {
         img(m.u.icon, '', { w: 56, h: 38, cls: 'uic' }),
         h('span.tp-t', h('b', m.name), h('span.dim', ` ${tierLabel(m.tier)}`), readBox().units[m.id] && tab === 'all' ? h('span.tp-mine', 'In box') : null,
           !isF && res.has(m.id) ? h('span.tp-res', 'Reserve') : null,
-          h('span.tp-types', typesOf(m.p, 3).map(typePill), dup ? h('span.dim.small', ' Already in the party') : null)),
+          h('span.tp-types', typesOf(fv(m).p, 3).map(typePill), dup ? h('span.dim.small', ' Already in the party') : null)),
         h('span.tp-gain', { title: 'How much this unit adds to the fit' }, gain > 0.05 ? `+${Math.round((gain / Math.max(1, maxOf(needs))) * 100)}%` : '')),
         h('button.tp-ex', { type: 'button', title: `Exclude ${m.name}: never picked or recommended`, 'aria-label': `Exclude ${m.name}`, onclick() {
           setExcluded(m, true); drawList(); draw();
@@ -949,9 +974,9 @@ export async function teamView() {
       else {
         const ns = weighed(t);
         if (!ns.length || ns.reduce((a, n) => a + n.w, 0) < 1) continue;
-        rank = m => ns.reduce((a, n) => a + n.w * Math.min(1.5, lvOf(m, n) / (n.min || 2)), 0) * 100 + m.pow * 0.2 + typesOf(m.p, 3).length;
+        rank = m => ns.reduce((a, n) => a + n.w * Math.min(1.5, lvOf(m, n) / (n.min || 2)), 0) * 100 + m.pow * 0.2 + typesOf(fv(m).p, 3).length;
       }
-      const top = all.filter(m => rank(m) > 0 && (t === 'DPS' || typesOf(m.p, 3).includes(t))).map(m => [m, rank(m)]).sort((a, b) => b[1] - a[1]);
+      const top = all.filter(m => rank(m) > 0 && (t === 'DPS' || typesOf(fv(m).p, 3).includes(t))).map(m => [m, rank(m)]).sort((a, b) => b[1] - a[1]);
       if (!top.length) continue;
       const mine = top.filter(([m]) => own.has(m.id)).slice(0, 4);
       groups.push(h('div.trec',

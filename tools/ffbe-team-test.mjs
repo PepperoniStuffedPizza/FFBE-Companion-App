@@ -244,6 +244,18 @@ await test('gear: killers for the boss race win materia slots, killers for other
   assert.ok(mats.includes('Man-Eater'), mats.join(', '));
   assert.ok(!mats.includes('Dragon Killer'), 'chose a killer for the wrong race');
 });
+await test('element resistance in a fight counts only the bosses\' elements (a Fire guard is worth nothing against a Light-only boss)', () => {
+  const fire = mk('Fire Guard', { lv: { elres: 2 }, resEl: { fire: 70 } }), all = mk('All Guards', { lv: { elres: 2 }, resEl: { fire: 70, light: 70 } });
+  const light = [{ abil: { n: 3, els: { light: 2 }, elW: { light: [0, 2] }, dmgW: [1, 2] } }];
+  const c = T.ctxOf([], null, light);
+  assert.deepEqual(c.els, ['light']);
+  assert.equal(T.fightView(fire, c.els).p.lv.elres, 0, 'Fire guard counted against Light');
+  assert.equal(T.fightView(all, c.els).p.lv.elres, 2, 'Light guard not counted');
+  assert.equal(T.fightView(fire, ['fire']).p.lv.elres, 2);
+  assert.equal(T.fightView(fire, T.ctxOf([], null, []).els), fire, 'no fight: unchanged');
+  assert.equal(T.fightView(fire, T.ctxOf([], null, [{ abil: { n: 0 } }]).els), fire, 'bosses with no attacks read: unchanged');
+  assert.equal(T.fightView(mk('Wall', { lv: { elres: 3 }, resEl: { light: 100 } }), ['light']).p.lv.elres, 3);
+});
 await test('gear: a tank takes resistance to the element the boss hits with', () => {
   const tank = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat'] }); tank.p.stats = [6000, 200, 150, 300, 100, 250];
   const f = fightW({}, { els: { fire: 3 } });
