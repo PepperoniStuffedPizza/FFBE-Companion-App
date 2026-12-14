@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.35",
+    "date": "2026-12-14",
+    "changes": [
+      "Fixed: the Team Builder's Equipment section put several levels of one \"Not stackable\" materia on a unit, such as Adventurer V with Adventurer IV and III. A unit now gets one of each such line (Adventurer, Samantha Soul, SOLDIER's Expertise), and the freed slots go to other materia. Lines that do stack, such as Ether Veiler I-V, are unchanged.",
+      "12 more materia whose text says \"Not stackable\" are now treated as unique, so the Team Builder never puts two of them on a unit."
+    ]
+  },
+  {
     "version": "1.0.34",
     "date": "2026-12-14",
     "changes": [

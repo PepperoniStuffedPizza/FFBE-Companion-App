@@ -17,6 +17,10 @@ const ailLabel = id => G.cfg.ailments.find(a => a.id === id)?.label || (id[0].to
 
 /* ---------- data ---------- */
 let gearP;
+export const famOf = (name, uniq) => {
+  const n = name.replace(/\s*\++$/, '');
+  return (uniq ? n.replace(/\s+(?:I{1,3}|IV|VI{0,3}|IX|X)$/, '') : n).toLowerCase();
+};
 export const gearData = () => (gearP ??= load('data/team-gear.json').then(d => {
   if (!d) return null;
   const F = k => d.fields.indexOf(k);
@@ -26,8 +30,10 @@ export const gearData = () => (gearP ??= load('data/team-gear.json').then(d => {
     return { key, name: r[F('name')], type: r[F('type')], slot: r[F('slot')], icon: r[F('icon')], date: r[F('date')] || '', est: !!r[F('est')],
       st: r[F('stats')], els: r[F('els')] ? r[F('els')].split(',') : [], fx: kv(r[F('fx')]), who: r[F('who')] ? new Set(r[F('who')].split('|')) : null,
       two: flags.includes('2'), uniq: flags.includes('u'), dw: flags.includes('d'),
-      // "Engulfing Light+" and "Engulfing Light++" are one ability at two steps: never both on one unit
-      fam: r[F('name')].replace(/\s*\++$/, '').toLowerCase() };
+      // "Engulfing Light+" and "Engulfing Light++" are one ability at two steps: never both on one unit. A unique ("Not
+      // stackable") materia's numbered levels are one line too: one of Adventurer, Adventurer II … V per unit, not V + IV + III
+      // (reported 2026-12-14); a line that stacks (Ether Veiler I-V) keeps its numbers apart
+      fam: famOf(r[F('name')], flags.includes('u')) };
   });
 }));
 

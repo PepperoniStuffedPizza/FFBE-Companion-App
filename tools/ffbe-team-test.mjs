@@ -222,7 +222,7 @@ const Gr = await import(pathToFileURL(gtmp));
 let gid = 0;
 // a mock item: slot, type, stats [HP, MP, ATK, DEF, MAG, SPR], effects, elements, date, flags
 const gi = (name, slot, type, o = {}) => ({ key: `g${++gid}`, name, slot, type, icon: '', date: o.date || '2018-01-01', est: false, st: o.st || [0, 0, 0, 0, 0, 0],
-  els: o.els || [], fx: o.fx || {}, who: o.who ? new Set(o.who) : null, two: !!o.two, uniq: !!o.uniq, dw: !!o.dw, fam: name.replace(/\s*\++$/, '').toLowerCase() });
+  els: o.els || [], fx: o.fx || {}, who: o.who ? new Set(o.who) : null, two: !!o.two, uniq: !!o.uniq, dw: !!o.dw, fam: Gr.famOf(name, !!o.uniq) });
 const hitter = (o = {}) => { const m = mk(o.name || 'Swordsman', { powP: 80, lv: { pdps: 3 }, kit: ['equip|Sword', 'equip|Katana', 'equip|Light Shield', 'equip|Hat', 'equip|Light Armor', ...(o.kit || [])] }); m.p.stats = [5000, 200, 300, 150, 100, 150]; return m; };
 const fightW = (res, extra = {}) => Gr.fightOf([{ races: extra.races || [], res, abil: { n: 4, phys: 3, mag: 1, els: extra.els || {}, ails: extra.ails || [] } }], { res, races: extra.races || [] });
 const pick = (m, f, items) => Gr.optimize(m, f, items).set;
@@ -293,6 +293,15 @@ await test('gear: a "with a katana" bonus counts once, even with two katanas, an
   assert.ok([r.set.R?.type, r.set.L?.type].includes('Katana'), 'no katana held');
   near(r.tot.ATK, 300 * 2 + r.set.R.st[2] + r.set.L.st[2], 'ATK = base x (1 + 100% once) + the two weapons');
   near(r.tot.ATK, 810, 'the best pair is a katana and the stronger sword');
+});
+await test('gear: one level of a "Not stackable" line per unit (Adventurer V, not V + IV + III); a line that stacks keeps its levels', () => {
+  const adv = ['Adventurer III', 'Adventurer IV', 'Adventurer V'].map((n, i) => gi(n, 'Materia', 'Materia', { fx: { pATK: 20 + 10 * i, pDEF: 20 + 10 * i }, uniq: true }));
+  const set = pick(hitter(), fightW({}), adv);
+  assert.deepEqual(['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean), ['Adventurer V']);
+  const veil = ['Ether Veiler I', 'Ether Veiler II'].map((n, i) => gi(n, 'Materia', 'Materia', { fx: { pATK: 10 + 5 * i } }));
+  assert.equal(['M1', 'M2', 'M3', 'M4'].map(k => pick(hitter(), fightW({}), veil)[k]).filter(Boolean).length, 2, 'a stackable line lost a level');
+  assert.equal(Gr.famOf('Samantha Soul IV', true), Gr.famOf('Samantha Soul I', true));
+  assert.notEqual(Gr.famOf('Ether Veiler V', false), Gr.famOf('Ether Veiler I', false));
 });
 await test('gear: an ability and its + step are never both on one unit', () => {
   const set = pick(hitter(), fightW({}), [gi('Power+', 'Materia', 'Materia', { fx: { pATK: 30 } }), gi('Power++', 'Materia', 'Materia', { fx: { pATK: 40 } })]);

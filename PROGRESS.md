@@ -680,3 +680,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Reported: after importing an exported save, several units of the party showed as leader; picking a leader in the game fixed it.
 - [x] Cause: `writeParty` wrote member_type 1 for the leader and 0 for the rest. The game uses 0 for the leader and 1 for everyone else: the parties the game itself set in a real save hold exactly one 0 (checked by counting member types only), and Exvius Offline's starting party gives 0 to Rain, the game's first leader. The old unit test asserted the wrong way round.
 - [x] Fix: leader 0, the others 1. Tests: writeParty's order check flipped, and the Export to save page test now checks the exported party has exactly one member_type 0.
+
+## Phase 69: one level of a "Not stackable" materia line per unit v1.0.35 (2026-12-14)
+- [x] Reported: Adventurer V can only be equipped once on a unit; the Equipment section stacked Adventurer V + IV + III on one unit.
+- [x] Cause: per unit, the optimizer kept items apart by name (and "+" steps), so the numbered levels of a line counted as different items; the unique flag was read but never used.
+- [x] Fix: `famOf` (teamgear.js) folds the numbered levels of a unique materia's line into one (Adventurer…Adventurer V, Samantha Soul I-IV, SOLDIER's Expertise I-II); non-unique lines (Ether Veiler I-V) keep their levels. The gear build also marks as unique the 12 materia whose text says "Not stackable" but weren't flagged (594 unique in all).
+- [x] Checked on five events: every unit now holds Adventurer V alone. Test: "one level of a Not stackable line per unit".

@@ -1246,7 +1246,8 @@ async function buildTags() {
    ========================================================= */
 // One row per item: name, type, slot (Weapon / Shield / Head / Body / Accessory / Materia), icon, release date (and whether it is
 // estimated), base stats [HP, MP, ATK, DEF, MAG, SPR], weapon elements, effects (a key:value string, below), the units that may
-// equip it (exclusive gear: name keys) and flags (2 = two-handed, u = unique materia, d = lets the unit dual wield).
+// equip it (exclusive gear: name keys) and flags (2 = two-handed, u = unique materia: flagged so, or its text says "Not
+// stackable", d = lets the unit dual wield).
 // Effect keys, read from the item's passive lines (actives it grants, "for one turn" buffs and conditions the app can't check
 // are left out):
 //   pHP..pSPR: +% stats · fATK..: flat stats from passives · dATK/dMAG/dDEF/dSPR: equipment stats when single wielding (TDH; DATK.. when it also asks for no shield)
@@ -1339,7 +1340,7 @@ async function buildGear() {
     const evDate = (d.get?.events || []).filter(e => e.server === 'GL' && e.start).map(e => String(e.start).slice(0, 10)).filter(x => x >= GL0).sort()[0] || null;
     const trDate = (d.get?.trust || []).map(t => released(String(t.uid))).filter(x => x && x >= GL0).sort()[0] || null;
     out.push({ key, id: +d.id, kind: d.kind, name: d.name, type: d.type, slot: d.kind === 'materia' ? 'Materia' : SLOT[eq.slot] || eq.slot, icon: d.icon,
-      evDate, trDate, stats, els, fx, who, flags: `${eq?.twoHanded && eq.slot === 'Weapon' ? '2' : ''}${d.materia?.unique ? 'u' : ''}${dw ? 'd' : ''}` });
+      evDate, trDate, stats, els, fx, who, flags: `${eq?.twoHanded && eq.slot === 'Weapon' ? '2' : ''}${d.materia?.unique || (d.kind === 'materia' && /not stackable/i.test(d.desc || '')) ? 'u' : ''}${dw ? 'd' : ''}` });
   }
   // dates: an item's first Global event, corrected down to the earliest event date later in its id series (a rerun can date an
   // old item late). Items with no event take the corrected date of the nearest earlier dated item in the series (the next one
