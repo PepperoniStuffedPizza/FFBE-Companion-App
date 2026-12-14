@@ -735,3 +735,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Cause: the Element resistance job level was the unit's best party guard for any element (tools/ffbe-team.mjs: 70% → Solid), shown with that skill's line, whatever the fight.
 - [x] team.js: ctxOf gives `els`, the elements the bosses deal damage with (null with no fight or no attacks read); `fightView(m, els)` lowers lv.elres to the best resEl among them (≥100 Strong, ≥50 Solid, >0 Light). Used for the party (coverage, status), the job words on cards, the picker and swaps; the unit's details say "For this fight: Light 70%".
 - [x] Checked: Minfilia stays Solid in Trial of the Creator (Shining Guard, Light 70%) and Dark Symphony (Dark 70%); Rain (Fire guard only) drops to None in both. Test with mock units: Fire guard vs Light boss = 0, Light guard kept, no fight / no attacks read leaves it unchanged.
+
+## Phase 78: why a unit gets no materia on export v1.0.44 (2026-12-14)
+- [x] Reported: Garland had no materia after importing the exported save.
+- [x] Cause, as the game has it: Garland (201000203) and Cloud of Darkness have 0 materia slots at 3–5★ and 4 at 6★ (unit forms data; Exvius Offline takes the count from the game's unit table, materiaCnt). A copy's slots are the length of its save materia list, so a 5★ copy has none and the export rightly writes none. 68 forms in the data have 0 slots.
+- [x] The preview hid the materia rows without a word: it now says "Your 5★ copy has no materia slots in the game, so it gets no materia. Awaken it to a form with slots to wear them" (or how many fit when it's 1–3).
+- [x] Test: a 0-slot copy is planned no materia and its materia list stays [] after writeParty.

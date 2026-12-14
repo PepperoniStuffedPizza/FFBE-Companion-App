@@ -700,6 +700,15 @@ await test('save export: units not in the save and the friend are left out and n
   assert.equal(A.next.roster[2].materia.length, 3);
   for (const r of A.next.roster.slice(0, 4)) assert.ok(r.equipment['1'] !== '0' && r.materia.some(x => x !== '0'), 'a unit got no weapon or materia');
 });
+await test('save export: a copy with no materia slots (Garland below 6★) gets no materia, and its materia list stays empty', () => {
+  const m = PARTY[0], view = SV.exportView(save0, saveMap), { members } = X.matchCopies([m], view.copies);
+  const zero = members.map(x => ({ ...x, copy: { ...x.copy, slots: 0 } }));
+  const plan = X.planGear({ members: zero, items: allItems, fight: fightX, P: PX, stock: SV.freeStock(save0, []), known, addMissing: false });
+  assert.ok(!Object.keys(plan.members[0].set).some(k => k.startsWith('M')), 'materia planned for a copy with no slots');
+  const s0 = JSON.parse(JSON.stringify(save0)), r = s0.roster.find(x => String(x.instance_id) === members[0].copy.iid); r.materia = [];
+  const next = SV.writeParty(s0, { deck: 3, lead: 0, members: plan.members.map(x => ({ iid: x.copy.iid, set: Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, v.key])) })), add: {} });
+  assert.deepEqual(next.roster.find(x => String(x.instance_id) === members[0].copy.iid).materia, []);
+});
 await test('save export: adding wears the sets the cards show, adds exactly the missing copies, and only known ids', () => {
   for (const x of B.plan.members) for (const [k, it] of Object.entries(B.shown.get(x.m.id))) if (it && (!k.startsWith('M') || ['M1', 'M2', 'M3', 'M4'].indexOf(k) < x.copy.slots)) assert.equal(x.set[k]?.key, it.key, `${x.m.name} ${k}`);
   const own = own0(), need = wornAll(B.next);

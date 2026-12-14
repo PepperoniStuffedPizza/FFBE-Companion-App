@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.44",
+    "date": "2026-12-14",
+    "changes": [
+      "Export to save: a unit whose copy has fewer materia slots than its suggested set now says so in the preview. Garland and Cloud of Darkness have no materia slots below 6★ in the game, so a 5★ copy gets no materia (\"Your 5★ copy has no materia slots in the game… Awaken it to a form with slots\"). Before, the materia rows just disappeared."
+    ]
+  },
+  {
     "version": "1.0.43",
     "date": "2026-12-14",
     "changes": [
