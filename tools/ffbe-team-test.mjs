@@ -459,6 +459,20 @@ await test('unit passives: read for each form (Supreme Deva Akstar: Human killer
   assert.ok(fx['kP~Humans'] >= 125 && fx['c~T.Katana~pATK'] >= 50 && fx.DATK > 0, JSON.stringify(fx));
   assert.ok(Object.keys(P).length > 1500, `${Object.keys(P).length} units with passives`);
 });
+await test('gear: a unit that jumps is handed jump boosters; one that doesn\'t never is (Kain, Freya)', async () => {
+  const items = [gi('Spear', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] }), gi('Dragoon Lore', 'Materia', 'Materia', { fx: { jmp: 200 } }), gi('Brawn', 'Materia', 'Materia', { fx: { pATK: 10 }, uniq: true })];
+  const mats = r => ['M1', 'M2', 'M3', 'M4'].map(k => r.set[k]?.name).filter(Boolean);
+  assert.ok(mats(Gr.optimize(hitter(), fightW({}), items, { jumps: 1 })).includes('Dragoon Lore'), 'jumper got no jump booster');
+  assert.ok(!mats(Gr.optimize(hitter(), fightW({}), items, {})).includes('Dragoon Lore'), 'non-jumper got a jump booster');
+  const P = JSON.parse(await fs.readFile(path.join(DATA, 'team-passives.json'), 'utf8')).rows;
+  const units = JSON.parse(await fs.readFile(path.join(DATA, 'units.json'), 'utf8')), N = units.fields.indexOf('name');
+  for (const n of ['Kain', 'Freya']) {
+    const id = Object.keys(units.rows).find(k => units.rows[k][N] === n);
+    assert.ok(P[id]?.some(r => /(^|,)jumps:1/.test(r[1])), `${n} not marked as a jumper`);
+  }
+  const F = k => gear.fields.indexOf(k);
+  assert.ok(Object.values(gear.rows).filter(r => /(^|,)jmp:/.test(r[F('fx')])).length > 50, 'jump boosters not read');
+});
 await test('gear data: conditions read off item lines (types, named sets, weapon elements, doublehand kinds, low HP)', async () => {
   const T = await import('./ffbe-team.mjs');
   assert.deepEqual(T.gearEffects(['Increase HP by 30% when equipped with a light shield']), { 'c~T.Light Shield~pHP': 30 });

@@ -706,3 +706,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Collab items whose text ends "(Eight only)" go only to those units (Lightspeed Jab, Cheerleader, Power of the Sands).
 - [x] Not counted: accuracy (no boss evasion data), jumps, espers/summons, exploration/gil/EXP, "enable unit to equip" grants. Known: Dearest Memories' +1000 ATK is Richt only in its text but not in the data.
 - [x] Tests: light-shield bonus counts only with one worn and not for a unit that can't wear one (stacks ×4); conditions read off item lines; old katana / rod tests moved to the new keys.
+
+## Phase 73: jump boosters for units that jump v1.0.39 (2026-12-14)
+- [x] Asked: if a unit has jump abilities, favor jump boosters.
+- [x] tools/ffbe-team.mjs: "Increase damage dealt by jump attacks by N%" read as `jmp` (68 items, and units' own passives); a form with an active skill that has a "jump delay" (or a skill named Jump with a delay) gets `jumps:1` in team-passives (42 units).
+- [x] teamgear.js: for a unit with `jumps` or its own `jmp`, jump damage weighs like a killer, log(1 + jmp/100), capped at 800% with its own passives first; nothing for any other unit. Reasons show "+N% jump damage".
+- [x] Checked: Dragoon Kain (Dark Symphony) gets Dragoon Lance, Dragoon's Gauntlet and Sworn Six's Pride - Wind. Test: a jumper takes a jump materia, a non-jumper doesn't; Kain and Freya marked; >50 boosters read.

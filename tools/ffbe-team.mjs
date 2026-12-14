@@ -265,6 +265,8 @@ function passiveFx(d, tier) {
   }
   const fx = gearEffects(lines);
   if (lines.some(l => /equip two one-handed weapons|^dual wield/i.test(l))) fx.dw = 1;
+  // "jumps:1" = the form has a jump (Jump, Dragon Dive, Thunder Jump…): gear that boosts jump damage is worth something to it
+  if ((d.skills || []).some(s => s.type !== 'Passive' && skillIn(s, tier) && (s.effects || []).some(e => /jump delay/i.test(e) || (/jump/i.test(s.name) && /after an? .*delay/i.test(e))))) fx.jumps = 1;
   return Object.entries(fx).map(([k, v]) => `${k}:${v}`).join(',');
 }
 const statsFor = (d, tier) => {
@@ -1254,7 +1256,7 @@ async function buildTags() {
 //   wATK/wMAG: when dual wielding · c~T.Sword~pATK: an effect with a condition (gearEffects) · kP~Humans / kM~Humans: physical / magic killers
 //   r~fire: element resistance · a~poison: status resistance · evP / evM: evade · lbf: LB fill rate % · lbt: LB per turn
 //   lbd: LB damage % · mpr: MP per turn % · tgt: chance of being targeted (+ draws attacks, − avoids them)
-//   crit · mpc: MP cost cut % · chm / chs: chain cap / chain speed % · ctr: counter % · guts: chance to survive a fatal hit · au~protect: starts the battle with it
+//   jmp: jump damage % (jumps:1 on a form that has a jump) · crit · mpc: MP cost cut % · chm / chs: chain cap / chain speed % · ctr: counter % · guts: chance to survive a fatal hit · au~protect: starts the battle with it
 // Release dates: an item's first Global event (as a reward, shop item or mission), or the release of the unit it is the trust
 // reward of; items with neither take the earliest dated item after them in the same id series (ids run roughly in release order).
 const GEAR_STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
@@ -1322,6 +1324,7 @@ function gearLine(e) {
   if ((m = e.match(/^Gain (Protect|Shell|Regen|Faith|Bravery) \(Auto\) at the start of a battle/))) { add(`au~${m[1].toLowerCase()}`, 1); return fx; }
   if ((m = e.match(/^(\d+)% chance to set HP to \d+%? upon fatal damage/))) { add('guts', +m[1]); return fx; }
   if ((m = e.match(/^Increase crit\. chance by (\d+)%$/))) { add('crit', +m[1]); return fx; }
+  if ((m = e.match(/^Increase damage dealt by jump attacks by (\d+)%$/))) { add('jmp', +m[1]); return fx; }
   if ((m = e.match(/^Reduce MP consumption by (\d+)%$/))) { add('mpc', +m[1]); return fx; }
   if ((m = e.match(/^Increase maximum chain modifier by (\d+)%$/))) { add('chm', +m[1]); return fx; }
   if ((m = e.match(/^Increase the speed at which (?:non-elemental|elemental) chains stack by (\d+)%$/))) { add('chs', +m[1]); return fx; }

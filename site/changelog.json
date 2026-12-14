@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.39",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear: a unit with a jump (Jump, Dragon Dive, Thunder Jump…) is now handed jump boosters (Dragoon Lance, Dragoon's Gauntlet, Sworn Six's Pride - Wind), counted with its own jump passives up to the game's 800% cap. Units that don't jump never get them. The reasons show \"+100% jump damage\"."
+    ]
+  },
+  {
     "version": "1.0.38",
     "date": "2026-12-14",
     "changes": [

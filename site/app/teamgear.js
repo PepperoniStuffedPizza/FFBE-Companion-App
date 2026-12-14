@@ -6,7 +6,7 @@
 // The unit's own passives (data/team-passives.json: killers, +% stats, doublehand, weapon-type bonuses, dual wield) are
 // counted first, so gear shares the game's caps with them and builds on them.
 // Effects with a condition (a type or item worn, a weapon's element, doublehand with a kind of weapon) count when the set
-// meets it; low-HP boosts count a little. Not counted: espers, gear enhancements, accuracy, jumps, and summons.
+// meets it; low-HP boosts count a little. Jump damage counts for units that jump. Not counted: espers, gear enhancements, accuracy, and summons.
 // A rough guide, like the rest of the builder.
 import { G, load, h, fmt } from './core.js';
 import { itemIcon } from './items.js';
@@ -163,6 +163,8 @@ function evaluate(rest, x, wpn, shield, U) {
   v += (role === 'support' ? 2 : 1) * (0.0004 * fx('lbf') + 0.001 * fx('lbt')) + 0.001 * Math.min(30, fx('mpr'));
   // the rest an item can bring: crits (physical hits), chains, MP cost, counters, guts, buffs it starts the battle with
   if (role === 'phys' || role === 'hybrid') v += (role === 'phys' ? 1 : 0.5) * Math.log(1 + 0.5 * Math.min(100, fx('crit')) / 100);
+  // jump damage, for a unit that jumps (its own jump passives count toward the 800% cap first), weighed like a killer
+  if (U.pas.jumps || U.pas.jmp) v += Math.log(1 + Math.min(800, fx('jmp')) / 100);
   if (hits) v += 0.001 * Math.min(100, fx('chm')) + 0.0005 * Math.min(100, fx('chs'));
   v += (role === 'heal' || role === 'support' ? 0.004 : 0.002) * Math.min(50, fx('mpc'));
   v += (role === 'tank' ? 0.002 : role === 'phys' ? 0.001 : 0) * Math.min(100, fx('ctr')) * f.phys;
@@ -304,6 +306,7 @@ function fxWords(fx, U, f) {
   if (fx.lbt) out.push(`+${fx.lbt} LB per turn`);
   if (fx.mpr) out.push(`${fx.mpr}% MP per turn`);
   if (fx.crit && (U.role === 'phys' || U.role === 'hybrid')) out.push(`+${fx.crit}% critical hits`);
+  if (fx.jmp && (U.pas.jumps || U.pas.jmp)) out.push(`+${fx.jmp}% jump damage`);
   if (fx.chm && hits) out.push(`+${fx.chm}% chain cap`);
   if (fx.chs && hits) out.push(`Chains build ${fx.chs}% faster`);
   if (fx.mpc) out.push(`${fx.mpc}% less MP used`);
