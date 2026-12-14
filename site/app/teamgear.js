@@ -108,14 +108,14 @@ const testOf = c => {
   let t = tests.get(c);
   if (!t) {
     const alts = c.split('|').map(a => (a === '1h' ? x => x.single && !x.two : a === '2h' ? x => x.single && x.two
-      : a[0] === 'T' ? x => x.types.has(a.slice(2)) : a[0] === 'N' ? x => x.names.has(a.slice(2)) : a[0] === 'E' ? x => x.wels.has(a.slice(2)) : () => false));
+      : a[0] === 'U' ? x => x.unit === a.slice(2) : a[0] === 'T' ? x => x.types.has(a.slice(2)) : a[0] === 'N' ? x => x.names.has(a.slice(2)) : a[0] === 'E' ? x => x.wels.has(a.slice(2)) : () => false));
     tests.set(c, (t = x => alts.some(f => f(x))));
   }
   return t;
 };
 // its: everything worn; wpn: the weapons held. Returns { on: effects that hold, low: the low-HP ones }
-export function condFx(its, wpn, pas = {}) {
-  const ctx = { types: new Set(its.map(y => y.type)), names: new Set(its.map(y => y.name.toLowerCase())), wels: new Set(wpn.flatMap(w => w.els || [])),
+export function condFx(its, wpn, pas = {}, unit = '') {
+  const ctx = { unit, types: new Set(its.map(y => y.type)), names: new Set(its.map(y => y.name.toLowerCase())), wels: new Set(wpn.flatMap(w => w.els || [])),
     single: wpn.length === 1, two: wpn.length === 1 && !!wpn[0].two };
   const on = {}, low = {};
   for (const l of [...its.map(y => (y.cx ??= condList(y.fx))), pasCx.get(pas) || (pasCx.set(pas, condList(pas)), pasCx.get(pas))]) {
@@ -126,7 +126,7 @@ export function condFx(its, wpn, pas = {}) {
 const elFactor = (e, f) => (f.res ? Math.min(2, Math.max(0.1, 1 - (f.res[e] || 0) / 100)) : f.weak.has(e) ? 1.25 : f.resist.has(e) ? 0.75 : 1);
 function evaluate(rest, x, wpn, shield, U) {
   const { m, f, role, w } = U;
-  const { on, low } = condFx(x ? [...rest.its, x] : rest.its, wpn, U.pas);
+  const { on, low } = condFx(x ? [...rest.its, x] : rest.its, wpn, U.pas, U.m.key);
   const fx = k => (rest.fx[k] || 0) + (x?.fx[k] || 0) + (U.pas[k] || 0) + (on[k] || 0); // the unit's own passives count toward every cap
   const single = wpn.length === 1, dual = wpn.length === 2;
   const base = m.p.stats || [4000, 200, 200, 200, 200, 200];
@@ -255,7 +255,7 @@ export function optimize(m, f, items, pas = {}, o = {}) {
 
 /* ---------- what an item brings, in words ---------- */
 // U.set: { its, wpn } of the whole set, so effects with a condition show when the set meets it ("+30% HP with a light shield")
-const whenWords = c => c.split('|').map(a => (a === '1h' ? 'one one-handed weapon' : a === '2h' ? 'a two-handed weapon' : a[0] === 'T' ? `a ${a.slice(2).toLowerCase()}`
+const whenWords = c => c.split('|').map(a => (a[0] === 'U' ? `on ${a.slice(2).replace(/\b\w/g, ch => ch.toUpperCase())}` : a === '1h' ? 'one one-handed weapon' : a === '2h' ? 'a two-handed weapon' : a[0] === 'T' ? `a ${a.slice(2).toLowerCase()}`
   : a[0] === 'E' ? `a ${elLabel(a.slice(2))} weapon` : a.slice(2).replace(/\b\w/g, ch => ch.toUpperCase()))).join(' or ');
 export function reasons(x, U, f, wpn, max = 5) {
   const out = [];
@@ -265,12 +265,12 @@ export function reasons(x, U, f, wpn, max = 5) {
     const its = x.slot === 'Passive' ? U.set.its : U.set.its.includes(x) ? U.set.its : [...U.set.its, x];
     const by = new Map();
     for (const [c, k, v] of x.slot === 'Passive' ? condList(x.fx) : (x.cx ??= condList(x.fx))) {
-      const held = c === 'low' || condFx([...its.filter(y => y !== x), { type: '', name: '', fx: { [`c~${c}~${k}`]: v } }], U.set.wpn).on[k];
+      const held = c === 'low' || condFx([...its.filter(y => y !== x), { type: '', name: '', fx: { [`c~${c}~${k}`]: v } }], U.set.wpn, {}, U.m.key).on[k];
       if (!held) continue;
       if (!by.has(c)) by.set(c, {});
       by.get(c)[k] = v;
     }
-    for (const [c, fx] of by) for (const l of fxWords(fx, U, f)) out.push(`${l} ${c === 'low' ? 'when HP is low' : `with ${whenWords(c)}`}`);
+    for (const [c, fx] of by) for (const l of fxWords(fx, U, f)) out.push(`${l} ${c === 'low' ? 'when HP is low' : c[0] === 'U' ? `(${whenWords(c).replace(/^on /, '').replace(/\|/g, ', ')} only)` : `with ${whenWords(c)}`}`);
   }
   if (x.slot === 'Weapon' && x.els.length) {
     for (const e of x.els) {
@@ -328,7 +328,7 @@ export function gearCards(party, fight, items, cut, P = {}) {
     const r = optimize(m, fight, pool, pas);
     const wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon'), its = SLOTS.map(([k]) => r.set[k]).filter(Boolean);
     const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight), pas, set: { its, wpn } };
-    const { on } = condFx(its, wpn, pas);
+    const { on } = condFx(its, wpn, pas, m.key);
     const total = key => (pas[key] || 0) + (on[key] || 0) + its.reduce((s, x) => s + (x.fx[key] || 0), 0);
     const main = r.role === 'mag' ? 'MAG' : r.role === 'phys' ? 'ATK' : r.role === 'hybrid' ? 'ATK' : r.role === 'heal' ? 'SPR' : 'HP';
     const kill = fight.races.length && (r.role === 'phys' || r.role === 'mag' || r.role === 'hybrid')

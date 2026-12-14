@@ -712,3 +712,8 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] tools/ffbe-team.mjs: "Increase damage dealt by jump attacks by N%" read as `jmp` (68 items, and units' own passives); a form with an active skill that has a "jump delay" (or a skill named Jump with a delay) gets `jumps:1` in team-passives (42 units).
 - [x] teamgear.js: for a unit with `jumps` or its own `jmp`, jump damage weighs like a killer, log(1 + jmp/100), capped at 800% with its own passives first; nothing for any other unit. Reasons show "+N% jump damage".
 - [x] Checked: Dragoon Kain (Dark Symphony) gets Dragoon Lance, Dragoon's Gauntlet and Sworn Six's Pride - Wind. Test: a jumper takes a jump materia, a non-jumper doesn't; Kain and Freya marked; >50 boosters read.
+
+## Phase 74: unit-only parts of an item v1.0.40 (2026-12-14)
+- [x] Asked: Dearest Memories' +1000 ATK should count for Richt only.
+- [x] tools/ffbe-team.mjs buildGear: a "(for X only)" inside an item's text marks the passive whose numbers all sit in that part with a `U.<unit>` condition (Dearest Memories' Short-Lived Days: `c~U.richt~fATK:1000`); the item's other passives stay for everyone. Only Dearest Memories matches today (the other mid-text "only" parts are nullifies, or name no unit).
+- [x] teamgear.js condFx takes the unit's key; reasons say "+1000 ATK (Richt only)". Test: the data row, condFx for Richt vs another unit, and +1000 ATK in Richt's totals only.

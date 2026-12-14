@@ -473,6 +473,16 @@ await test('gear: a unit that jumps is handed jump boosters; one that doesn\'t n
   const F = k => gear.fields.indexOf(k);
   assert.ok(Object.values(gear.rows).filter(r => /(^|,)jmp:/.test(r[F('fx')])).length > 50, 'jump boosters not read');
 });
+await test('gear: Dearest Memories\' +1000 ATK counts for Richt only (its text says "for Richt only"); the rest counts for anyone', () => {
+  const F = k => gear.fields.indexOf(k), row = Object.values(gear.rows).find(r => r[0] === 'Dearest Memories');
+  assert.match(row[F('fx')], /c~U\.richt~fATK:1000/); assert.doesNotMatch(row[F('fx')], /(^|,)fATK:/); assert.match(row[F('fx')], /(^|,)pATK:100/);
+  const it = { type: 'Materia', name: 'Dearest Memories', fx: { pATK: 100, 'c~U.richt~fATK': 1000 } };
+  assert.deepEqual(Gr.condFx([it], [], {}, 'richt').on, { fATK: 1000 });
+  assert.deepEqual(Gr.condFx([it], [], {}, 'kain').on, {});
+  const sw = gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] }), dm = gi('Dearest Memories', 'Materia', 'Materia', { fx: { 'c~U.richt~fATK': 1000 }, uniq: true });
+  const richt = hitter({ name: 'Richt' }), other = hitter();
+  near(Gr.optimize(richt, fightW({}), [sw, dm]).tot.ATK - Gr.optimize(other, fightW({}), [sw, dm]).tot.ATK, 1000, 'Richt gets +1000 ATK, others none');
+});
 await test('gear data: conditions read off item lines (types, named sets, weapon elements, doublehand kinds, low HP)', async () => {
   const T = await import('./ffbe-team.mjs');
   assert.deepEqual(T.gearEffects(['Increase HP by 30% when equipped with a light shield']), { 'c~T.Light Shield~pHP': 30 });

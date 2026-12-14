@@ -1277,7 +1277,7 @@ export const splitBoosts = e => {
 // Conditions an item's line can carry, kept as "c~<when>~<effect>" (the app counts the effect only when the set meets them):
 //   T.Light Shield: wearing that type (weapon, shield, head or body) · N.elven ring: wearing that item (sets) · E.fire: holding a
 //   weapon of that element · 1h / 2h: one weapon, one-handed / two-handed (doublehand) · alternatives joined by "|" ·
-//   low: when HP drops low (counted a little). Without them, 200 lines ("HP +30% with a light shield": Uncollapsing Will,
+//   U.richt: only on that unit ("for Richt only" in the item's text) · low: when HP drops low (counted a little). Without them, 200 lines ("HP +30% with a light shield": Uncollapsing Will,
 //   reported 2026-12-14) counted for nothing
 const ARMOR_WORD = { 'light shield': 'Light Shield', 'heavy shield': 'Heavy Shield', hat: 'Hat', helm: 'Helm', 'cloth armor': 'Cloth Armor', clothes: 'Cloth Armor',
   robe: 'Robe', 'light armor': 'Light Armor', 'heavy armor': 'Heavy Armor' };
@@ -1383,14 +1383,27 @@ async function buildGear() {
       if (!who) { skipped++; continue; }
     }
     // a collab item whose text ends "(Eight only)": its effects work for those units only, though the data lets anyone wear it
-    // (Lightspeed Jab: reported 2026-12-14, it filled every materia slot); "only" inside the text covers one part, left as is
+    // (Lightspeed Jab: reported 2026-12-14, it filled every materia slot)
+    const unitsOf = t => { const ks = t.replace(/^for /, '').split(/, | and /).map(n => n.trim().toLowerCase()); return ks.every(k => unitNames.has(k)) ? ks : null; };
     const only = !who && (d.desc || '').match(/\(([^()]+) only\)\.?\s*$/);
-    if (only) {
-      const ks = only[1].split(/, | and /).map(n => n.trim().toLowerCase());
-      if (ks.every(k => unitNames.has(k))) who = ks.join('|');
+    if (only && unitsOf(only[1])) who = unitsOf(only[1]).join('|');
+    // "only" inside the text covers one part: "Boosts ATK by 1000 (for Richt only), boosts HP…" (Dearest Memories). The passive
+    // whose numbers all sit in that part counts only for those units (U.<unit> condition: reported 2026-12-14)
+    const partOnly = [];
+    if (!who) for (const pm of (d.desc || '').matchAll(/([^,.;()]*?)\s*\(([^()]+) only\)(?!\.?\s*$)/g)) {
+      const ks = unitsOf(pm[2]), nums = new Set(pm[1].match(/\d+/g) || []);
+      if (ks && nums.size) partOnly.push({ ks, nums });
+    }
+    const fx = {};
+    for (const g of (d.grants || []).filter(g => g.type === 'Passive')) {
+      const nums = (g.effects || []).join(' ').match(/\d+/g) || [];
+      const part = nums.length && partOnly.find(p => nums.every(n => p.nums.has(n)));
+      for (const [k, v] of Object.entries(gearEffects(g.effects || []))) {
+        const key = !part ? k : k.startsWith('c~') ? k : `c~${part.ks.map(u => `U.${u}`).join('|')}~${k}`;
+        fx[key] = (fx[key] || 0) + v;
+      }
     }
     const passives = (d.grants || []).filter(g => g.type === 'Passive').flatMap(g => g.effects || []);
-    const fx = gearEffects(passives);
     const st = eq?.stats || {};
     for (const [el, v] of Object.entries(st.element_resist || {})) if (ELEMENTS.includes(el.toLowerCase())) fx[`r~${el.toLowerCase()}`] = (fx[`r~${el.toLowerCase()}`] || 0) + v;
     for (const [a0, v] of Object.entries(st.status_resist || {})) {

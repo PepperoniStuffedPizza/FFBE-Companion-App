@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.40",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear: Dearest Memories' +1000 ATK counts only for Richt, as its text says (\"for Richt only\"). Its other boosts still count for any unit. The reasons show \"+1000 ATK (Richt only)\" on Richt."
+    ]
+  },
+  {
     "version": "1.0.39",
     "date": "2026-12-14",
     "changes": [
