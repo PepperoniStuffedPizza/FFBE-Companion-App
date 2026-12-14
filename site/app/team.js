@@ -171,11 +171,44 @@ function dmgOf(m, c) {
   const k = m.p.own.some(r => c.races.includes(r)) ? 1.1 : 1;
   return Math.max(m.p.powP * f(m.p.elsP), m.p.powM * f(m.p.elsM)) * k;
 }
+// the party's damage as a team (reported 2026-12-14: aim for elemental synergy, weakness or not). Each hitter uses its best
+// option: an element it deals, an element a party member imbues (physical hitters), or no element. An element's factor is
+// 1 − the bosses' resistance (weak −100% doubles it; without listed resistances weak ×1.2, resisted ×0.6), raised by the
+// party's best imperil on it (imperils don't stack: the strongest one; half of it, as it costs a turn and wears off),
+// kept between 0.3 and 2.5. So hitters, an imperiler and an imbuer on one element score above a mix of elements.
+// -> { rows: [[m, power, el | null]] strongest first, imp: { el: [%, who] }, imb: { el: who }, focus: el | null }
+export function partyDmg(ms, c) {
+  if (c.noMag) ms = ms.map(nmView);
+  const imp = {}, imb = {};
+  for (const m of ms) {
+    for (const [e, v] of Object.entries(m.p.imp || {})) if (!imp[e] || v > imp[e][0]) imp[e] = [v, m];
+    for (const e of m.p.imb || []) imb[e] ??= m;
+  }
+  const base = e => (c.res ? 1 - (c.res[e] || 0) / 100 : c.weak.has(e) ? 1.2 : c.resist.has(e) ? 0.6 : 1);
+  const mult = e => (e ? Math.min(2.5, Math.max(0.3, base(e) + (imp[e] ? imp[e][0] / 200 : 0))) : 1);
+  const rows = ms.map(m => {
+    const k = m.p.own.some(r => c.races.includes(r)) ? 1.1 : 1;
+    const opts = [];
+    const add = (pow, els) => { if (!pow) return; if (!els.length) opts.push([pow, null]); for (const e of els) opts.push([pow * mult(e), e]); };
+    add(m.p.powP, m.p.elsP); add(m.p.powM, m.p.elsM);
+    if (m.p.powP) for (const e of Object.keys(imb)) opts.push([m.p.powP * mult(e), e]);
+    const best = opts.sort((a, b) => b[0] - a[0])[0];
+    return best ? [m, best[0] * k, best[1]] : [m, 0, null];
+  }).filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]);
+  // the element the hitters do the most damage with
+  const by = {};
+  for (const [, v, e] of rows.slice(0, 5)) if (e) by[e] = (by[e] || 0) + v;
+  const focus = Object.entries(by).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  return { rows, imp, imb, focus };
+}
 // one need against the party: s in 0..1, and who answers it
 // a member's level at a job. n.party: the hits are party-wide, so only a cover for every ally at once counts
 const lvOf = (m, n) => (n.party ? Math.min(m.p.lv[n.fam] || 0, m.p.party?.[n.fam] || 0) : m.p.lv[n.fam] || 0);
 function meet(n, ms, c) {
   if (c.noMag) ms = ms.map(nmView);
+  // a unit's element resistance and imperil count only on the fight's elements, as the page shows them (fightView),
+  // so the fit, the alternatives and auto-pick agree
+  if (c.els || c.impEls) ms = ms.map(m => fightView(m, c.fv ??= { els: c.els, impEls: c.impEls }));
   if (n.k === 'has') {
     const ids = n.set ??= new Set(n.ids);
     const by = ms.filter(m => ids.has(m.id));
@@ -239,13 +272,14 @@ function meet(n, ms, c) {
     return { s: Math.min(1, by.reduce((a, m) => a + Math.min(200, c.bonus.get(m.id)), 0) / 400), by };
   }
   if (n.k === 'dmg') {
-    const d = ms.map(m => [m, dmgOf(m, c)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-    // the top three hitters (the friend is usually one): 100 power each would be full marks
-    const v = ((d[0]?.[1] || 0) + 0.75 * (d[1]?.[1] || 0) + 0.5 * (d[2]?.[1] || 0)) / (2.25 * 100);
+    const d = partyDmg(ms, c).rows;
+    // the top three hitters (the friend is usually one), on a curve that keeps rising past 100 power each, so a party
+    // lined up on one element (weakness, imperil, imbue) scores above a mix even when both hit hard
+    const v0 = ((d[0]?.[1] || 0) + 0.75 * (d[1]?.[1] || 0) + 0.5 * (d[2]?.[1] || 0)) / (2.25 * 100), v = v0 <= 0.8 ? v0 : 0.8 + 0.2 * (1 - Math.exp(-2.5 * (v0 - 0.8)));
     // without a friend only these five fight (c.five): nobody else adds damage, so the fourth and fifth hitters'
     // damage still helps; a small bonus that steers auto-pick, not counted in the fit %
     const more = c.five ? ((d[3]?.[1] || 0) + (d[4]?.[1] || 0)) / 1000 : 0;
-    return { s: Math.min(1, v), by: d.slice(0, 3).map(([m]) => m), extra: more };
+    return { s: v, by: d.slice(0, 3).map(([m]) => m), extra: more };
   }
   if (n.k === 'avoid') {
     const by = ms.filter(m => m.pow >= 40 && m.p.els.length && m.p.els.every(e => e === n.el || c.resist.has(e)));
@@ -1070,7 +1104,12 @@ export async function teamView() {
 
   /* ---------- damage, elements, killers ---------- */
   function drawDamage(c, ms) {
-    const hitters = ms.map(m => [m, dmgOf(m, c)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    const pd = partyDmg(ms, c), hitters = pd.rows;
+    // the element the party is built around: its hitters, and the imperil and imbue on it
+    const fo = pd.focus, foN = fo ? hitters.filter(r => r[2] === fo).length : 0;
+    const focusLine = fo ? h('p.tdmg-focus', h('b', `${elCfg(fo).label} focus: `), [`${foN} hitter${foN === 1 ? '' : 's'}`,
+      pd.imp[fo] ? `${elCfg(fo).label} imperil ${pd.imp[fo][0]}% (${pd.imp[fo][1].name})` : `no ${elCfg(fo).label.toLowerCase()} imperil`,
+      pd.imb[fo] ? `imbue (${pd.imb[fo].name})` : null, c.weak.has(fo) || (c.res?.[fo] || 0) < 0 ? 'the boss is weak to it' : null].filter(Boolean).join(' · ')) : null;
     const elRow = G.cfg.elements.map(e => {
       const deal = ms.filter(m => m.p.els.includes(e.id)), imb = ms.some(m => m.p.imb.includes(e.id)), imp = Math.max(0, ...ms.map(m => m.p.imp[e.id] || 0));
       const st2 = c.weak.has(e.id) ? 'weak' : c.resist.has(e.id) ? 'resist' : '';
@@ -1084,9 +1123,10 @@ export async function teamView() {
     });
     const races = [...new Set(ms.flatMap(m => [...Object.keys(m.p.kil), ...m.p.own]))];
     put(dmgEl, 
-      why('Damage power is a rough 0–100 guide from each unit\'s strongest skill, its era and its job; gear, espers and chaining decide the real numbers. A boss weakness (×1.2) and own killers for its race (×1.1) multiply a hitter\'s bar, so it can pass 100.'),
-      hitters.length ? h('ul.tbars', hitters.map(([m, v]) => h('li',
-        h('span.tbar-n', m.name, m.friend ? h('span.dim', ' (friend)') : ''),
+      why('Damage power is a rough 0–100 guide from each unit\'s strongest skill, its era and its job; gear, espers and chaining decide the real numbers. Each hitter uses its best element against the bosses\' resistances, with the party\'s imperil on it (half, as it costs a turn) and the elements party members imbue, and own killers for its race (×1.1), so a bar can pass 100. Hitters, an imperiler and an imbuer on one element score above a mix of elements.'),
+      focusLine,
+      hitters.length ? h('ul.tbars', hitters.map(([m, v, el]) => h('li',
+        h('span.tbar-n', m.name, m.friend ? h('span.dim', ' (friend)') : '', el ? h('span.dim', ` · ${elCfg(el).label}`) : ''),
         h('span.tbar', { role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 120, 'aria-valuenow': Math.round(v), 'aria-label': `${m.name} damage power ${Math.round(v)}` }, h('span.tbar-f', { style: { width: `${Math.min(100, v)}%` } })),
         h('span.tbar-v', String(Math.round(v)))))) : h('p.dim', 'No damage dealer in the party yet.'),
       h('h3.sub', 'Elements'),

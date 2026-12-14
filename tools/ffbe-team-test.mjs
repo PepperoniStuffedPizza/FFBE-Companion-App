@@ -129,12 +129,29 @@ await test('"Use magic": a unit with spells or a magic school counts, a pure fig
   assert.equal(T.meet({ k: 'spell' }, [mk('Mage', { nm: '_S:1' })], c).s, 1);
   assert.equal(T.meet({ k: 'spell' }, [mk('Learner', { kit: ['magic|Black'] })], c).s, 1);
 });
+await test('damage as a team: hitters, an imperiler and an imbuer on one element beat a mix, weakness or not', () => {
+  const needs = [{ k: 'dmg', w: 3 }], c = T.ctxOf(needs, null, [{ res: { fire: 0 }, hp: 1 }]);
+  const fireA = mk('Fire A', { powP: 80, elsP: ['fire'] }), fireB = mk('Fire B', { powP: 80, elsP: ['fire'] }), windC = mk('Wind C', { powP: 80, elsP: ['wind'] });
+  const impF = mk('Fire Imperil', { imp: { fire: 130 } }), impW = mk('Ice Imperil', { imp: { ice: 130 } });
+  const aligned = T.meet(needs[0], [fireA, fireB, impF], c).s, mixed = T.meet(needs[0], [fireA, windC, impW], c).s;
+  assert.ok(aligned > mixed + 0.05, `aligned ${aligned} vs mixed ${mixed}`);
+  const pd = T.partyDmg([fireA, fireB, impF], c);
+  assert.equal(pd.focus, 'fire'); near(pd.rows[0][1], 80 * (1 + 130 / 200), 'imperil counts half');
+  // an imbue lets a physical hitter take the element; a resisted element is left for a better one
+  const neutral = mk('Neutral', { powP: 80 }), imbF = mk('Fire Imbuer', { imb: ['fire'], imp: { fire: 100 } });
+  const r = T.partyDmg([neutral, imbF], c).rows[0]; assert.equal(r[2], 'fire'); near(r[1], 80 * 1.5);
+  const cr = T.ctxOf(needs, null, [{ res: { fire: 100 }, hp: 1 }]);
+  assert.equal(T.partyDmg([neutral, mk('Fire Imbuer 2', { imb: ['fire'] })], cr).rows[0][2], null, 'took a resisted imbue over no element');
+  // the weakness still counts on top
+  const cw = T.ctxOf([{ k: 'el', el: 'fire' }], null, [{ res: { fire: -50 }, hp: 1 }]);
+  near(T.partyDmg([fireA], cw).rows[0][1], 80 * 1.5);
+});
 await test('no friend (only five fight): a fourth and fifth hitter still count in auto-pick, not in the fit %', () => {
   const needs = [{ k: 'dmg', w: 3 }];
   const big = [1, 2, 3].map(i => mk(`Big ${i}`, { powP: 100 }));
   const small = mk('Small Hitter', { powP: 40 }), idle = mk('Idle', {});
   const c5 = Object.assign(T.ctxOf(needs, null), { five: true }), c6 = T.ctxOf(needs, null);
-  assert.equal(T.meet(needs[0], [...big, idle], c6).s, 1, 'three 100s are full marks');
+  assert.ok(T.meet(needs[0], [...big, idle], c6).s > 0.85, 'three 100s are near full marks'); // a curve past 0.8 (partyDmg)
   near(T.score([...big, small], needs, c5) - T.score([...big, idle], needs, c5), 3 * 0.04, 'the fourth hitter adds a little');
   near(T.score([...big, small], needs, c6), T.score([...big, idle], needs, c6), 'with a friend coming it adds nothing');
   assert.equal(T.fitPct([...big, small], needs, c5), T.fitPct([...big, idle], needs, c5), 'fit % unchanged');
@@ -268,6 +285,10 @@ await test('imperil in a fight counts only the bosses\' weak elements (Emperor A
   assert.equal(T.ctxOf([], null, []).impEls, null); assert.equal(T.fightView(wind, T.ctxOf([], null, [])), wind, 'no fight: unchanged');
   // a 70% imperil on the weak element is Light, as the build rates it
   assert.equal(T.fightView(mk('Weak', { lv: { imperil: 3 }, imp: { dark: 70, wind: 150 } }), c).p.lv.imperil, 1);
+  // the score reads it the same way (the fit, the alternatives and auto-pick agree with the page)
+  const need = { k: 'fam', fam: 'imperil', min: 1, w: 1 };
+  assert.equal(T.meet(need, [wind], c).s, 0, 'a Wind-only imperiler meets a Dark-weak fight\'s imperil need');
+  assert.equal(T.meet(need, [adel], c).s, 1);
 });
 await test('gear: a tank takes resistance to the element the boss hits with', () => {
   const tank = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat'] }); tank.p.stats = [6000, 200, 150, 300, 100, 250];

@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.47",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder: damage is scored as a team. Each hitter uses its best element against the bosses, with the strongest imperil anyone in the party brings on that element (at half, as it costs a turn) and any element a party member imbues for physical hitters; a boss weakness still counts on top. So, against bosses with no weakness, hitters, an imperiler and an imbuer on one element now score above a mix of elements. The Damage section shows the team's focus, e.g. \"Fire focus: 2 hitters · Fire imperil 120% (Emperor)\", and each bar names the element used. Fit % changes.",
+      "Team Builder: the fit, the closest alternatives and auto-pick now read element resistance and imperil for the fight, as the unit details do since 1.0.46 (an alternative's fit sometimes differed by 1% from the fit after tapping it)."
+    ]
+  },
+  {
     "version": "1.0.46",
     "date": "2026-12-14",
     "changes": [
