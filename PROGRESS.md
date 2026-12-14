@@ -692,3 +692,8 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Cause: `gearEffects` read "Increase X by N%" with one "by" per line; "Increase HP by 40% and DEF and SPR by 20%" matched nothing. 204 item lines (159 materia, 45 equipment) and 1,401 lines of units' own passives were lost.
 - [x] Fix: `splitBoosts` splits such a line into its parts (an ending like "when equipped with…" goes with each). Rebuilt units (passives: 1,065 of 1,746 forms changed) and gear (4,767 -> 4,854 items: 87 materia that had counted for nothing; 167 with new effects).
 - [x] Compared old vs new data on the same parties (service worker blocked, else it serves the new files): Gilgamesh Chronicle Battle, Charlotte HP 35,090 -> 37,890, Bartz ATK 10,980 -> 11,835, Galuf HP 31,605 -> 32,605, Faris MAG 7,656 -> 8,600. On an older event, tanks trade HP for DEF/SPR (Wilhelm's materia: HP 60% SPR 40% -> HP 40% DEF 80% SPR 60%). Test: "a line with two boosts counts both".
+
+## Phase 71: stackable materia can repeat on a unit v1.0.37 (2026-12-14)
+- [x] Reported: Ronso Guardian can be equipped more than once. The optimizer kept every item to one per unit.
+- [x] Fix (teamgear.js `optimize`): a materia that isn't unique (454 of 1,061) may repeat, up to 4, or up to `o.have(key)` copies; teamsave.js owned only passes the save's counts. Unique materia stay one per unit, their numbered levels one line (v1.0.35). Equipment unchanged.
+- [x] On five events, repeats appear where they pay: Mood Maker ×2-4, Persistence ×2-4, Patriotic Recall ×2. Tests: "a stackable materia can go on a unit more than once…, up to the copies owned; a unique one once"; two older tests' mock materia marked unique (katana bonus) or limited to one copy (Ether Veiler levels).

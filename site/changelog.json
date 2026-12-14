@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.37",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear: a materia that isn't unique can now go on a unit more than once, as in the game (two Ronso Guardians, several Persistence). Unique and \"Not stackable\" materia stay at one per unit.",
+      "Export to save, owned only: a unit gets a materia more than once only if your save has that many copies."
+    ]
+  },
+  {
     "version": "1.0.36",
     "date": "2026-12-14",
     "changes": [

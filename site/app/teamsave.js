@@ -106,7 +106,7 @@ export function planGear({ members, items, fight, P, stock, known, addMissing, s
     if (addMissing && shown?.get(m.id)) set = { ...shown.get(m.id) };
     else {
       const pool = items.filter(x => (left.get(x.key) || 0) > 0 && ok(x));
-      set = { ...optimize(m, fight, pool, passivesOf(P, m.id, m.tier)).set };
+      set = { ...optimize(m, fight, pool, passivesOf(P, m.id, m.tier), { have: key => left.get(key) || 0 }).set };
     }
     // fewer materia slots on this copy: the last ones stay empty
     for (const k of ['M1', 'M2', 'M3', 'M4'].slice(copy.slots)) delete set[k];

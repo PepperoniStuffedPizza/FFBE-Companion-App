@@ -288,7 +288,7 @@ await test('gear: doublehand materia wins with one weapon and no shield when it 
 await test('gear: a "with a katana" bonus counts once, even with two katanas, and pulls a katana into the hands', () => {
   const m = hitter({ kit: ['trait|Dual Wield'] });
   const items = [gi('Katana A', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Katana B', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Sword C', 'Weapon', 'Sword', { st: [0, 0, 110, 0, 0, 0] }),
-    gi('Bushido', 'Materia', 'Materia', { fx: { 't~Katana~ATK': 100 } })];
+    gi('Bushido', 'Materia', 'Materia', { fx: { 't~Katana~ATK': 100 }, uniq: true })];
   const r = Gr.optimize(m, fightW({}), items);
   assert.ok([r.set.R?.type, r.set.L?.type].includes('Katana'), 'no katana held');
   near(r.tot.ATK, 300 * 2 + r.set.R.st[2] + r.set.L.st[2], 'ATK = base x (1 + 100% once) + the two weapons');
@@ -299,7 +299,7 @@ await test('gear: one level of a "Not stackable" line per unit (Adventurer V, no
   const set = pick(hitter(), fightW({}), adv);
   assert.deepEqual(['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean), ['Adventurer V']);
   const veil = ['Ether Veiler I', 'Ether Veiler II'].map((n, i) => gi(n, 'Materia', 'Materia', { fx: { pATK: 10 + 5 * i } }));
-  assert.equal(['M1', 'M2', 'M3', 'M4'].map(k => pick(hitter(), fightW({}), veil)[k]).filter(Boolean).length, 2, 'a stackable line lost a level');
+  assert.equal(['M1', 'M2', 'M3', 'M4'].map(k => Gr.optimize(hitter(), fightW({}), veil, {}, { have: () => 1 }).set[k]).filter(Boolean).length, 2, 'a stackable line lost a level');
   assert.equal(Gr.famOf('Samantha Soul IV', true), Gr.famOf('Samantha Soul I', true));
   assert.notEqual(Gr.famOf('Ether Veiler V', false), Gr.famOf('Ether Veiler I', false));
 });
@@ -314,8 +314,16 @@ await test('gear data: a line with two boosts counts both ("HP by 40% and DEF an
   assert.equal(ww[F('fx')], 'pHP:40,pDEF:20,pSPR:20,a~paralyze:100');
   assert.ok(ww[F('flags')].includes('u'), 'Wandering Warrior is Not stackable');
 });
+await test('gear: a stackable materia can go on a unit more than once (Ronso Guardian), up to the copies owned; a unique one once', () => {
+  const ronso = gi('Ronso Guardian', 'Materia', 'Materia', { fx: { pATK: 30, pHP: 30, pMAG: 30 } });
+  const mats = s => ['M1', 'M2', 'M3', 'M4'].map(k => s[k]?.name).filter(Boolean);
+  assert.equal(mats(pick(hitter(), fightW({}), [ronso])).filter(n => n === 'Ronso Guardian').length, 4, 'stackable: every slot');
+  assert.equal(mats(Gr.optimize(hitter(), fightW({}), [ronso], {}, { have: () => 2 }).set).length, 2, 'owned only: no more than the 2 copies');
+  const uniq = gi('Brave Heart', 'Materia', 'Materia', { fx: { pATK: 30 }, uniq: true });
+  assert.equal(mats(pick(hitter(), fightW({}), [uniq])).length, 1, 'unique: once');
+});
 await test('gear: an ability and its + step are never both on one unit', () => {
-  const set = pick(hitter(), fightW({}), [gi('Power+', 'Materia', 'Materia', { fx: { pATK: 30 } }), gi('Power++', 'Materia', 'Materia', { fx: { pATK: 40 } })]);
+  const set = pick(hitter(), fightW({}), [gi('Power+', 'Materia', 'Materia', { fx: { pATK: 30 }, uniq: true }), gi('Power++', 'Materia', 'Materia', { fx: { pATK: 40 }, uniq: true })]);
   const mats = ['M1', 'M2', 'M3', 'M4'].map(k => set[k]?.name).filter(Boolean);
   assert.deepEqual(mats, ['Power++']);
 });

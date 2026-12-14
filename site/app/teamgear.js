@@ -138,8 +138,10 @@ function evaluate(rest, x, wpn, shield, U) {
 /* ---------- the set: right hand, left hand, head, body, two accessories, four materia ---------- */
 export const SLOTS = [['R', 'Right hand'], ['L', 'Left hand'], ['Head', 'Head'], ['Body', 'Body'], ['A1', 'Accessory'], ['A2', 'Accessory'], ['M1', 'Materia'], ['M2', 'Materia'], ['M3', 'Materia'], ['M4', 'Materia']];
 // items: every item allowed (date filter already applied); returns { set, alts, tot, v, role, dual }
-// pas: the unit's own passives (passivesOf)
-export function optimize(m, f, items, pas = {}) {
+// pas: the unit's own passives (passivesOf). o.have(key): copies there are of an item (Export to save, owned only);
+// without it a stackable materia may fill every materia slot
+const stacks = x => x.slot === 'Materia' && !x.uniq;
+export function optimize(m, f, items, pas = {}, o = {}) {
   const can = new Set((m.u.kit || []).filter(k => k.startsWith('equip|')).map(k => k.slice(6)));
   const mine = items.filter(x => !x.who || x.who.has(m.key));
   const ofSlot = { weapon: mine.filter(x => x.slot === 'Weapon' && can.has(x.type)), shield: mine.filter(x => x.slot === 'Shield' && can.has(x.type)),
@@ -166,8 +168,10 @@ export function optimize(m, f, items, pas = {}) {
         if (k === 'L' && (mode === 'free' || (!dualMode && set.R?.two))) { set.L = null; continue; }
         const others = SLOTS.map(([j]) => j).filter(j => j !== k).map(j => set[j]).filter(Boolean);
         const rest = sumOf(others);
-        // one of each item (by name: the game has several items of one name) and of each ability step; two of one weapon is fine
-        const usedKey = new Set(others.map(x => x.key)), usedFam = new Set(others.filter(x => x.slot !== 'Weapon').map(x => x.fam));
+        // one of each item (by name: the game has several items of one name) and of each ability step; two of one weapon is fine.
+        // A materia that isn't unique stacks (two Ronso Guardians on one unit: reported 2026-12-14), up to the copies there are
+        const usedKey = new Set(others.map(x => x.key)), usedFam = new Set(others.filter(x => x.slot !== 'Weapon' && !stacks(x)).map(x => x.fam));
+        const usedN = key => others.filter(x => x.key === key).length;
         const holding = x => {
           const r = k === 'R' ? x : set.R, l = k === 'L' ? x : set.L;
           return { wpn: [r, l].filter(y => y && y.slot === 'Weapon'), shield: !!(l && l.slot === 'Shield') };
@@ -177,7 +181,7 @@ export function optimize(m, f, items, pas = {}) {
         // an item goes in only when it helps: an empty slot (a free left hand for doublehand) is the bar to beat
         let best = { x: null, v: evaluate(rest, null, none.wpn, none.shield, U).v };
         for (const x of candFor(k)) {
-          if (usedKey.has(x.key) || (x.slot !== 'Weapon' && usedFam.has(x.fam))) continue;
+          if (stacks(x) ? usedN(x.key) >= (o.have ? o.have(x.key) : 4) : usedKey.has(x.key) || (x.slot !== 'Weapon' && usedFam.has(x.fam))) continue;
           if (k === 'R' && x.two && set.L) { /* a two-handed weapon empties the left hand */ }
           const hd = holding(x);
           const restR = k === 'R' && x.two && set.L ? sumOf(others.filter(y => y !== set.L)) : rest;
