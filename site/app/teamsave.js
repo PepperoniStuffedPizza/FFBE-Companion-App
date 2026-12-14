@@ -202,11 +202,7 @@ export async function openExport(ctx) {
           h('p.tx-u', h('b', x.m.name), h('span.dim', ` · your ${x.copy.f} copy, level ${x.copy.lv}${i === leadIdx ? ' · leader' : ''}${x.sameForm ? '' : ' (the gear was picked for the form in the Team Builder)'}`)),
           h('div.tbl-wrap', h('table.tbl.tg-tbl', h('caption.sr', `Gear for ${x.m.name}`), h('tbody',
             SLOTS.filter(([k]) => !k.startsWith('M') || ['M1', 'M2', 'M3', 'M4'].indexOf(k) < x.copy.slots).map(([k, label]) => h('tr', h('th', { scope: 'row' }, label),
-              h('td', x.set[k] ? [x.set[k].name, x.added.has(k) ? h('span.tx-added', ' added') : null] : h('span.dim', 'Empty'))))))),
-          // a form with fewer materia slots than the card's set (Garland and Cloud of Darkness have none below 6★): say so,
-          // or the materia look lost on import (reported 2026-12-14)
-          x.copy.slots < 4 ? h('p.fine', x.copy.slots ? `Your ${x.copy.f} copy has ${x.copy.slots} materia slot${x.copy.slots === 1 ? '' : 's'} in the game, so only the first ${x.copy.slots === 1 ? 'one goes' : `${x.copy.slots} go`} on.`
-            : `Your ${x.copy.f} copy has no materia slots in the game, so it gets no materia. Awaken it to a form with slots to wear them.`) : null)),
+              h('td', x.set[k] ? [x.set[k].name, x.added.has(k) ? h('span.tx-added', ' added') : null] : h('span.dim', 'Empty'))))))))),
         skipped.length ? h('p.small', h('b', 'Left out: '), skipped.map(x => `${x.name} (${x.why})`).join('; ')) : null,
         issues.length ? h('p.tx-bad', 'The new save would break Exvius Offline\'s rules, so it can\'t be saved: ', issues.slice(0, 4).join('; ')) : null,
         h('p.fine', `Saves a new zip. In Exvius Offline: Save transfer, Import save, choose it. Import it into a new save slot first and check the party (${d?.name || 'the party slot'}) before replacing your main save.`),
