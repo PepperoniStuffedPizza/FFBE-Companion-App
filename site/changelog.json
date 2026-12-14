@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.38",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder gear: effects that depend on what the unit wears now count when the set meets them: Uncollapsing Will's +30% HP with a light shield, boosts for wearing a robe, hat, helm or heavy armor, set bonuses (\"with Elven Ring\"), boosts with a fire or lightning weapon, and doublehand that asks for a two-handed weapon or a katana. A unit that can't wear a light shield gets nothing from that part. The reasons say when: \"+30% HP with a light shield\".",
+      "Also counted now: critical hit chance, chain cap and chain speed, less MP used, counters, surviving a fatal hit, Protect / Shell / Regen / Faith / Bravery at the start of battle, \"all stats\" boosts, and Confusion resistance. Boosts that wait for low HP count a little.",
+      "Collab items whose effects work only for one unit (Lightspeed Jab for Eight, Cheerleader for Cinque) are suggested only to that unit.",
+      "Still not counted: accuracy, jumps, espers and summons, and exploration, gil or EXP boosts."
+    ]
+  },
+  {
     "version": "1.0.37",
     "date": "2026-12-14",
     "changes": [

@@ -288,7 +288,7 @@ await test('gear: doublehand materia wins with one weapon and no shield when it 
 await test('gear: a "with a katana" bonus counts once, even with two katanas, and pulls a katana into the hands', () => {
   const m = hitter({ kit: ['trait|Dual Wield'] });
   const items = [gi('Katana A', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Katana B', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Sword C', 'Weapon', 'Sword', { st: [0, 0, 110, 0, 0, 0] }),
-    gi('Bushido', 'Materia', 'Materia', { fx: { 't~Katana~ATK': 100 }, uniq: true })];
+    gi('Bushido', 'Materia', 'Materia', { fx: { 'c~T.Katana~pATK': 100 }, uniq: true })];
   const r = Gr.optimize(m, fightW({}), items);
   assert.ok([r.set.R?.type, r.set.L?.type].includes('Katana'), 'no katana held');
   near(r.tot.ATK, 300 * 2 + r.set.R.st[2] + r.set.L.st[2], 'ATK = base x (1 + 100% once) + the two weapons');
@@ -334,10 +334,24 @@ await test('own passives: a unit already at the 300% killer cap takes no killer 
   assert.ok(mats(Gr.optimize(hitter(), f, items)).includes('Man-Eater'), 'no killer even without passives');
   assert.ok(!mats(Gr.optimize(hitter(), f, items, { 'kP~Humans': 300 })).includes('Man-Eater'), 'took a killer past the cap');
 });
+await test('gear: a bonus that asks for a light shield counts only with one worn, and is worth nothing to a unit that can\'t wear one (Uncollapsing Will)', () => {
+  const knight = kit => { const m = mk('Knight', { powP: 80, lv: { pdps: 3 }, kit }); m.p.stats = [4000, 200, 300, 200, 200, 200]; return m; };
+  const items = [gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 100, 0, 0, 0] }), gi('Buckler', 'Shield', 'Light Shield', { st: [0, 0, 0, 10, 0, 0] }),
+    gi('Will', 'Materia', 'Materia', { fx: { 'c~T.Sword~pATK': 40, 'c~T.Light Shield~pHP': 30 } }), gi('Plain', 'Materia', 'Materia', { fx: { pATK: 40, pHP: 10 } })];
+  const { on } = Gr.condFx([items[0], items[1], items[2]], [items[0]]);
+  assert.deepEqual(on, { pATK: 40, pHP: 30 });
+  assert.deepEqual(Gr.condFx([items[0], items[2]], [items[0]]).on, { pATK: 40 }, 'counted the shield bonus with no shield');
+  assert.deepEqual(Gr.condFx([items[2]], []).on, {}, 'counted the sword bonus with no sword');
+  // a unit that can hold a sword and a light shield takes Will; one that can't wear a shield finds Plain worth more
+  const r1 = Gr.optimize(knight(['equip|Sword', 'equip|Light Shield']), fightW({}), items.slice(0, 3)), r2 = Gr.optimize(knight(['equip|Sword']), fightW({}), items.slice(0, 3));
+  assert.equal(r1.set.L?.name, 'Buckler'); assert.ok(Object.values(r1.set).some(x => x?.name === 'Will'));
+  near(r1.tot.HP, 4000 * (1 + 4 * 0.3), 'HP +30% with the shield, for each Will (it stacks)');
+  near(r2.tot.HP, 4000, 'HP bonus counted with no shield');
+});
 await test('own passives: a unit with its own katana bonus is handed a katana over a slightly stronger sword', () => {
   const items = [gi('Katana', 'Weapon', 'Katana', { st: [0, 0, 100, 0, 0, 0] }), gi('Sword', 'Weapon', 'Sword', { st: [0, 0, 120, 0, 0, 0] })];
   assert.equal(Gr.optimize(hitter(), fightW({}), items).set.R?.name, 'Sword');
-  assert.equal(Gr.optimize(hitter(), fightW({}), items, { 't~Katana~ATK': 100 }).set.R?.name, 'Katana');
+  assert.equal(Gr.optimize(hitter(), fightW({}), items, { 'c~T.Katana~pATK': 100 }).set.R?.name, 'Katana');
 });
 await test('own passives: a unit that can dual wield on its own spends no slot on Dual Wield', () => {
   const items = [gi('Sword A', 'Weapon', 'Sword', { st: [0, 0, 150, 0, 0, 0] }), gi('Sword B', 'Weapon', 'Sword', { st: [0, 0, 140, 0, 0, 0] }), gi('Dual Wield', 'Materia', 'Materia', { dw: true })];
@@ -442,14 +456,31 @@ await test('gear data: exclusive gear names real units, slots and two-handed fla
 await test('unit passives: read for each form (Supreme Deva Akstar: Human killers, katana bonus, doublehand)', async () => {
   const P = JSON.parse(await fs.readFile(path.join(DATA, 'team-passives.json'), 'utf8')).rows;
   const fx = Gr.passivesOf(P, '100027427', 'NV3');
-  assert.ok(fx['kP~Humans'] >= 125 && fx['t~Katana~ATK'] >= 50 && fx.DATK > 0, JSON.stringify(fx));
+  assert.ok(fx['kP~Humans'] >= 125 && fx['c~T.Katana~pATK'] >= 50 && fx.DATK > 0, JSON.stringify(fx));
   assert.ok(Object.keys(P).length > 1500, `${Object.keys(P).length} units with passives`);
+});
+await test('gear data: conditions read off item lines (types, named sets, weapon elements, doublehand kinds, low HP)', async () => {
+  const T = await import('./ffbe-team.mjs');
+  assert.deepEqual(T.gearEffects(['Increase HP by 30% when equipped with a light shield']), { 'c~T.Light Shield~pHP': 30 });
+  assert.deepEqual(T.gearEffects(['Increase SPR by 20% when equipped with Elven Ring, Elven Ring+ or Elven Ring++']), { 'c~N.elven ring|N.elven ring+|N.elven ring++~pSPR': 20 });
+  assert.deepEqual(T.gearEffects(['Increase ATK by 30% when armed with a lightning weapon']), { 'c~E.lightning~pATK': 30 });
+  assert.deepEqual(T.gearEffects(['Increase equipment ATK (50%) when armed with a single two-handed weapon']), { 'c~2h~dATK': 50 });
+  assert.deepEqual(T.gearEffects(['Increase equipment ATK by 100% when armed with a single katana, spear or mace']), { 'c~T.Katana|T.Spear|T.Mace~dATK': 100 });
+  assert.deepEqual(T.gearEffects(['Increase DEF by 30% when HP drops below 30% (max 1x)']), { 'c~low~pDEF': 30 });
+  assert.deepEqual(T.gearEffects(['Gain Protect (Auto) at the start of a battle, on brave-shift or when revived', 'Increase LB gauge by 1.5 per turn', 'Increase resistance to Confusion by 50%']),
+    { 'au~protect': 1, lbt: 1.5, 'a~confuse': 50 });
+  const F = k => gear.fields.indexOf(k), by = n => Object.values(gear.rows).find(r => r[0] === n);
+  assert.match(by('Uncollapsing Will')[F('fx')], /c~T\.Light Shield~pHP:30/);
+  assert.equal(by('Uncollapsing Will')[F('flags')], '', 'Uncollapsing Will stacks');
+  // a two-handed doublehand bonus holds with a two-handed weapon, not a one-handed one
+  const two = { type: 'Great Sword', name: 'gs', two: true, els: [], fx: {} }, one = { type: 'Sword', name: 's', els: [], fx: {} }, mat = { type: 'Materia', name: 'm', fx: { 'c~2h~dATK': 50 } };
+  assert.deepEqual(Gr.condFx([two, mat], [two]).on, { dATK: 50 }); assert.deepEqual(Gr.condFx([one, mat], [one]).on, {});
 });
 await test('gear data: effects read right on known items (Ribbon, Genji Glove, Engulfing Light++)', () => {
   const F = k => gear.fields.indexOf(k), by = n => Object.values(gear.rows).find(r => r[0] === n);
   assert.match(by('Ribbon')[F('fx')], /a~poison:100.*a~confuse:100/);
   assert.match(by('Genji Glove')[F('fx')], /pATK:40/); assert.ok(by('Genji Glove')[F('flags')].includes('d'));
-  assert.match(by('Engulfing Light++')[F('fx')], /t~Rod~MAG:150/); assert.match(by('Engulfing Light++')[F('fx')], /dMAG:150/);
+  assert.match(by('Engulfing Light++')[F('fx')], /c~T.Rod~pMAG:150/); assert.match(by('Engulfing Light++')[F('fx')], /dMAG:150/);
 });
 await test('no-magic profiles only ever lower a form (levels, power, resistances)', () => {
   const fi = tu.fields.indexOf('noMagic'), FAM = tu.families, bad = [];

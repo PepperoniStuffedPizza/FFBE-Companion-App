@@ -697,3 +697,12 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Reported: Ronso Guardian can be equipped more than once. The optimizer kept every item to one per unit.
 - [x] Fix (teamgear.js `optimize`): a materia that isn't unique (454 of 1,061) may repeat, up to 4, or up to `o.have(key)` copies; teamsave.js owned only passes the save's counts. Unique materia stay one per unit, their numbered levels one line (v1.0.35). Equipment unchanged.
 - [x] On five events, repeats appear where they pay: Mood Maker ×2-4, Persistence ×2-4, Patriotic Recall ×2. Tests: "a stackable materia can go on a unit more than once…, up to the copies owned; a unique one once"; two older tests' mock materia marked unique (katana bonus) or limited to one copy (Ether Veiler levels).
+
+## Phase 72: gear effects with conditions, and the rest of an item's benefits v1.0.38 (2026-12-14)
+- [x] Reported: Uncollapsing Will's "HP +30% with a light shield" was not counted; asked to weigh every benefit of every item, and less for a unit that can't meet the condition.
+- [x] gearEffects (tools/ffbe-team.mjs) keeps a line's condition: `c~<when>~<effect>`, when = T.<type worn> | N.<item worn> | E.<weapon element> | 1h / 2h (doublehand kind) | low (low HP), alternatives joined by "|". Before, ~200 item lines (and units' own passives) with such endings counted for nothing; 53 more items now have something to count (4,907).
+- [x] teamgear.js `condFx(its, wpn, pas)` resolves them against the set being scored; the old t~<weapon>~<stat> keys became c~T.<weapon>~p<stat>. Reasons say when ("+30% HP with a light shield").
+- [x] Also read and weighed: crit chance (physical hits), chain cap / speed, MP cost cut, counters, guts, Protect/Shell/Regen/Faith/Bravery (Auto) at battle start, "all stats", Confusion resistance, LB per turn with decimals. Low-HP boosts count a quarter, at most +25% (Lightspeed Jab's +180% DEF/SPR at low HP had filled every materia slot).
+- [x] Collab items whose text ends "(Eight only)" go only to those units (Lightspeed Jab, Cheerleader, Power of the Sands).
+- [x] Not counted: accuracy (no boss evasion data), jumps, espers/summons, exploration/gil/EXP, "enable unit to equip" grants. Known: Dearest Memories' +1000 ATK is Richt only in its text but not in the data.
+- [x] Tests: light-shield bonus counts only with one worn and not for a unit that can't wear one (stacks ×4); conditions read off item lines; old katana / rod tests moved to the new keys.

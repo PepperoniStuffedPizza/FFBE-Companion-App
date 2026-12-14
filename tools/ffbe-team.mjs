@@ -1251,9 +1251,10 @@ async function buildTags() {
 // Effect keys, read from the item's passive lines (actives it grants, "for one turn" buffs and conditions the app can't check
 // are left out):
 //   pHP..pSPR: +% stats · fATK..: flat stats from passives · dATK/dMAG/dDEF/dSPR: equipment stats when single wielding (TDH; DATK.. when it also asks for no shield)
-//   wATK/wMAG: when dual wielding · t~Sword~ATK: +% ATK with a sword · kP~Humans / kM~Humans: physical / magic killers
+//   wATK/wMAG: when dual wielding · c~T.Sword~pATK: an effect with a condition (gearEffects) · kP~Humans / kM~Humans: physical / magic killers
 //   r~fire: element resistance · a~poison: status resistance · evP / evM: evade · lbf: LB fill rate % · lbt: LB per turn
 //   lbd: LB damage % · mpr: MP per turn % · tgt: chance of being targeted (+ draws attacks, − avoids them)
+//   crit · mpc: MP cost cut % · chm / chs: chain cap / chain speed % · ctr: counter % · guts: chance to survive a fatal hit · au~protect: starts the battle with it
 // Release dates: an item's first Global event (as a reward, shop item or mission), or the release of the unit it is the trust
 // reward of; items with neither take the earliest dated item after them in the same id series (ids run roughly in release order).
 const GEAR_STATS = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'];
@@ -1262,7 +1263,7 @@ const WEAPON_WORD = { dagger: 'Short Sword', 'short sword': 'Short Sword', sword
   bow: 'Bow', axe: 'Axe', hammer: 'Hammer', spear: 'Spear', 'harp': 'Instrument', instrument: 'Instrument', whip: 'Whip', 'throwing weapon': 'Throwing Weapon',
   gun: 'Gun', mace: 'Mace', 'fist weapon': 'Fist Weapon', fist: 'Fist Weapon' };
 const SLOT = { Weapon: 'Weapon', Shield: 'Shield', Headgear: 'Head', Chest: 'Body', Accessory: 'Accessory' };
-const gearStatList = t => t.replace(/\band\b/g, ',').split(',').map(x => x.trim().toUpperCase()).filter(x => GEAR_STATS.includes(x));
+const gearStatList = t => /^all stats$/i.test(t.trim()) ? [...GEAR_STATS] : t.replace(/\band\b/g, ',').split(',').map(x => x.trim().toUpperCase()).filter(x => GEAR_STATS.includes(x));
 // "Increase HP by 40% and DEF and SPR by 20%" is two boosts in one line: split into "Increase HP by 40%" and "Increase DEF
 // and SPR by 20%" (an ending such as "when equipped with a sword" goes with each part). Without this, 204 item lines
 // (Wandering Warrior, Battler…) and 1,401 lines of units' own passives ("ATK by 200% and DEF, SPR, HP and MP by 60%")
@@ -1271,45 +1272,90 @@ export const splitBoosts = e => {
   const m = e.match(/^Increase ([A-Z][A-Z ,and]*?) by (\d+%?) and ([A-Z][A-Z ,and]*?) by (\d+%?)(.*)$/);
   return m ? [`Increase ${m[1]} by ${m[2]}${m[5]}`, ...splitBoosts(`Increase ${m[3]} by ${m[4]}${m[5]}`)] : [e];
 };
-function gearEffects(lines) {
+// Conditions an item's line can carry, kept as "c~<when>~<effect>" (the app counts the effect only when the set meets them):
+//   T.Light Shield: wearing that type (weapon, shield, head or body) · N.elven ring: wearing that item (sets) · E.fire: holding a
+//   weapon of that element · 1h / 2h: one weapon, one-handed / two-handed (doublehand) · alternatives joined by "|" ·
+//   low: when HP drops low (counted a little). Without them, 200 lines ("HP +30% with a light shield": Uncollapsing Will,
+//   reported 2026-12-14) counted for nothing
+const ARMOR_WORD = { 'light shield': 'Light Shield', 'heavy shield': 'Heavy Shield', hat: 'Hat', helm: 'Helm', 'cloth armor': 'Cloth Armor', clothes: 'Cloth Armor',
+  robe: 'Robe', 'light armor': 'Light Armor', 'heavy armor': 'Heavy Armor' };
+const gearWhen = t => {
+  const alts = t.split(/, | or /).map(x => x.trim()).filter(Boolean);
+  const out = [];
+  for (const a0 of alts) {
+    const a = a0.replace(/^an? /, '');
+    const ty = WEAPON_WORD[a] || ARMOR_WORD[a];
+    if (ty) out.push(`T.${ty}`);
+    else if (a0 === a && /^[A-Z]/.test(a) && !/[,:|~]/.test(a)) out.push(`N.${a.toLowerCase()}`);
+    else return null;
+  }
+  return out.length ? out.join('|') : null;
+};
+export function gearEffects(lines) {
   const fx = {};
   const add = (k, v) => { fx[k] = (fx[k] || 0) + v; };
   for (const raw of lines.flatMap(l => splitBoosts(String(l).trim()))) {
-    const e = raw.trim();
-    if (/for (one|\d+) turns?|to all allies|to one ally|at the start|when (hp|hit|attacked)|enemies|on brave-shift/i.test(e)) continue;
-    let m;
-    if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with a single weapon/))) { for (const st of gearStatList(m[1])) add(`${/no shield/.test(e) ? 'D' : 'd'}${st}`, +m[2]); continue; }
-    if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with two weapons/))) { for (const st of gearStatList(m[1])) add(`w${st}`, +m[2]); continue; }
-    if ((m = e.match(/^Increase ([A-Z ,and]+?) by (\d+)% when equipped with an? ([a-z ]+?)$/))) {
-      const w = WEAPON_WORD[m[3].trim()];
-      if (w) for (const st of gearStatList(m[1])) add(`t~${w}~${st}`, +m[2]);
+    let e = raw.trim().replace(/^Increase equipment ([A-Z ,and]+?) \((\d+)%\)/, 'Increase equipment $1 by $2%'), m;
+    // doublehand that asks for a kind of weapon: "when armed with a single two-handed weapon", "… a single katana, spear or mace"
+    if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with a single (.+?)( \(and no shield\))?$/))) {
+      const w = m[3], k = m[4] ? 'D' : 'd';
+      const when = w === 'weapon' ? '' : w === 'one-handed weapon' ? '1h' : w === 'two-handed weapon' ? '2h' : gearWhen(w);
+      if (when === null) continue;
+      for (const st of gearStatList(m[1])) add(when ? `c~${when}~${k}${st}` : `${k}${st}`, +m[2]);
       continue;
     }
-    if ((m = e.match(/^Increase ([A-Z ,and]+?) by (\d+)%$/))) { for (const st of gearStatList(m[1])) add(`p${st}`, +m[2]); continue; }
-    if ((m = e.match(/^Increase ([A-Z ,and]+?) by (\d+)$/))) { for (const st of gearStatList(m[1])) add(`f${st}`, +m[2]); continue; }
-    if ((m = e.match(/^Increase (physical and magic|physical|magic) damage against (.+?) by (\d+)%$/))) {
-      const rs = m[2].replace(/\band\b/g, ',').split(',').map(x => x.trim()).filter(x => GEAR_RACES.includes(x));
-      for (const r of rs) { if (m[1] !== 'magic') add(`kP~${r}`, +m[3]); if (m[1] !== 'physical') add(`kM~${r}`, +m[3]); }
-      continue;
-    }
-    if ((m = e.match(/^Increase resistance to (.+?) by (\d+)%$/))) {
-      const what = m[1].toLowerCase();
-      if (what === 'all elements') { for (const el of ELEMENTS) add(`r~${el}`, +m[2]); continue; }
-      if (what === 'all status effects' || what === 'all status ailments') { for (const a of AILMENTS) add(`a~${a}`, +m[2]); continue; }
-      for (const x of what.replace(/\band\b/g, ',').split(',').map(y => y.trim())) { if (ELEMENTS.includes(x)) add(`r~${x}`, +m[2]); else if (AILMENTS.includes(x)) add(`a~${x}`, +m[2]); }
-      continue;
-    }
-    if ((m = e.match(/^Increase ([A-Za-z, ]+?) resistance by (\d+)%/))) {
-      for (const x of m[1].toLowerCase().replace(/\band\b/g, ',').split(',').map(y => y.trim())) if (AILMENTS.includes(x) || x === 'stop' || x === 'charm') add(`a~${x}`, +m[2]);
-      continue;
-    }
-    if ((m = e.match(/^(\d+)% chance of evading (physical|magic) attacks/))) { add(m[2] === 'physical' ? 'evP' : 'evM', +m[1]); continue; }
-    if ((m = e.match(/^Increase the limit burst gauge fill rate by (\d+)%/))) { add('lbf', +m[1]); continue; }
-    if ((m = e.match(/^Increase LB gauge by (\d+) per turn/))) { add('lbt', +m[1]); continue; }
-    if ((m = e.match(/^Increase LB damage by (\d+)%/))) { add('lbd', +m[1]); continue; }
-    if ((m = e.match(/^Recover MP \((\d+)%\) per turn/))) { add('mpr', +m[1]); continue; }
-    if ((m = e.match(/^(Increase|Reduce) chance of being targeted by (\d+)%/))) { add('tgt', (m[1] === 'Increase' ? 1 : -1) * +m[2]); continue; }
+    let when = '';
+    if ((m = e.match(/^(.+?) when equipped with (.+)$/))) { when = gearWhen(m[2]); if (!when) continue; e = m[1]; }
+    else if ((m = e.match(/^(.+?) when armed with an? (fire|ice|lightning|water|wind|earth|light|dark) weapon$/))) { when = `E.${m[2]}`; e = m[1]; }
+    else if ((m = e.match(/^(Increase [A-Z ,and]+? by \d+%) when HP drops below \d+% \(max \d+x\)$/))) { when = 'low'; e = m[1]; }
+    const one = gearLine(e);
+    for (const [k, v] of Object.entries(one)) add(when ? `c~${when}~${k}` : k, v);
   }
+  return fx;
+}
+// one line with no condition left on it
+function gearLine(e) {
+  const fx = {};
+  const add = (k, v) => { fx[k] = (fx[k] || 0) + v; };
+  let m;
+  // lasting buffs a unit starts every battle with, and other effects the fight can use (crits, counters, MP cost, chains, guts)
+  if ((m = e.match(/^Gain (Protect|Shell|Regen|Faith|Bravery) \(Auto\) at the start of a battle/))) { add(`au~${m[1].toLowerCase()}`, 1); return fx; }
+  if ((m = e.match(/^(\d+)% chance to set HP to \d+%? upon fatal damage/))) { add('guts', +m[1]); return fx; }
+  if ((m = e.match(/^Increase crit\. chance by (\d+)%$/))) { add('crit', +m[1]); return fx; }
+  if ((m = e.match(/^Reduce MP consumption by (\d+)%$/))) { add('mpc', +m[1]); return fx; }
+  if ((m = e.match(/^Increase maximum chain modifier by (\d+)%$/))) { add('chm', +m[1]); return fx; }
+  if ((m = e.match(/^Increase the speed at which (?:non-elemental|elemental) chains stack by (\d+)%$/))) { add('chs', +m[1]); return fx; }
+  if ((m = e.match(/^Increase chance of countering by (\d+)%$/) || e.match(/^(\d+)% chance to counter (?:a )?physical attacks? with an attack/))) { add('ctr', +m[1]); return fx; }
+  if (/for (one|\d+) turns?|to all allies|to one ally|at the start|when (hp|hit|attacked)|enemies|on brave-shift/i.test(e)) return fx;
+  if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with a single weapon/))) { for (const st of gearStatList(m[1])) add(`${/no shield/.test(e) ? 'D' : 'd'}${st}`, +m[2]); return fx; }
+  if ((m = e.match(/^Increase equipment ([A-Z ,and]+?) by (\d+)% when armed with two weapons/))) { for (const st of gearStatList(m[1])) add(`w${st}`, +m[2]); return fx; }
+  if ((m = e.match(/^Increase ([A-Z ,and]+?|all stats) by (\d+)%$/))) { for (const st of gearStatList(m[1])) add(`p${st}`, +m[2]); return fx; }
+  if ((m = e.match(/^Increase ([A-Z ,and]+?|all stats) by (\d+)$/))) { for (const st of gearStatList(m[1])) add(`f${st}`, +m[2]); return fx; }
+  if ((m = e.match(/^Increase (physical and magic|physical|magic) damage against (.+?) by (\d+)%$/))) {
+    const rs = m[2].replace(/\band\b/g, ',').split(',').map(x => x.trim()).filter(x => GEAR_RACES.includes(x));
+    for (const r of rs) { if (m[1] !== 'magic') add(`kP~${r}`, +m[3]); if (m[1] !== 'physical') add(`kM~${r}`, +m[3]); }
+    return fx;
+  }
+  if ((m = e.match(/^Increase resistance to (.+?) by (\d+)%$/))) {
+    const what = m[1].toLowerCase();
+    if (what === 'all elements') { for (const el of ELEMENTS) add(`r~${el}`, +m[2]); return fx; }
+    if (what === 'all status effects' || what === 'all status ailments') { for (const a of AILMENTS) add(`a~${a}`, +m[2]); return fx; }
+    for (const x0 of what.replace(/\band\b/g, ',').split(',').map(y => y.trim())) {
+      const x = x0 === 'confusion' ? 'confuse' : x0;
+      if (ELEMENTS.includes(x)) add(`r~${x}`, +m[2]); else if (AILMENTS.includes(x)) add(`a~${x}`, +m[2]);
+    }
+    return fx;
+  }
+  if ((m = e.match(/^Increase ([A-Za-z, ]+?) resistance by (\d+)%/))) {
+    for (const x of m[1].toLowerCase().replace(/\band\b/g, ',').split(',').map(y => y.trim())) if (AILMENTS.includes(x) || x === 'stop' || x === 'charm') add(`a~${x}`, +m[2]);
+    return fx;
+  }
+  if ((m = e.match(/^(\d+)% chance of evading (physical|magic) attacks/))) { add(m[2] === 'physical' ? 'evP' : 'evM', +m[1]); return fx; }
+  if ((m = e.match(/^Increase the limit burst gauge fill rate by (\d+)%/))) { add('lbf', +m[1]); return fx; }
+  if ((m = e.match(/^Increase LB gauge by ([\d.]+) per turn/))) { add('lbt', +m[1]); return fx; }
+  if ((m = e.match(/^Increase LB damage by (\d+)%/))) { add('lbd', +m[1]); return fx; }
+  if ((m = e.match(/^Recover MP \((\d+)%\) per turn/))) { add('mpr', +m[1]); return fx; }
+  if ((m = e.match(/^(Increase|Reduce) chance of being targeted by (\d+)%/))) { add('tgt', (m[1] === 'Increase' ? 1 : -1) * +m[2]); return fx; }
   return fx;
 }
 async function buildGear() {
@@ -1317,6 +1363,7 @@ async function buildGear() {
   const at = k => items.fields.indexOf(k), uAt = k => uidx.fields.indexOf(k);
   const released = id => String(uidx.rows[id]?.[uAt('released')] || '').slice(0, 10) || null;
   const nameKey = id => String(uidx.rows[id]?.[uAt('name')] || '').toLowerCase() || null;
+  const unitNames = new Set(Object.keys(uidx.rows).map(nameKey).filter(Boolean));
   const out = [];
   let skipped = 0;
   for (const [key, r] of Object.entries(items.rows)) {
@@ -1331,6 +1378,13 @@ async function buildGear() {
       if (req[0] !== 'UNIT_ID') { skipped++; continue; }
       who = [...new Set([req[1]].flat().map(id => nameKey(String(id))).filter(Boolean))].join('|');
       if (!who) { skipped++; continue; }
+    }
+    // a collab item whose text ends "(Eight only)": its effects work for those units only, though the data lets anyone wear it
+    // (Lightspeed Jab: reported 2026-12-14, it filled every materia slot); "only" inside the text covers one part, left as is
+    const only = !who && (d.desc || '').match(/\(([^()]+) only\)\.?\s*$/);
+    if (only) {
+      const ks = only[1].split(/, | and /).map(n => n.trim().toLowerCase());
+      if (ks.every(k => unitNames.has(k))) who = ks.join('|');
     }
     const passives = (d.grants || []).filter(g => g.type === 'Passive').flatMap(g => g.effects || []);
     const fx = gearEffects(passives);

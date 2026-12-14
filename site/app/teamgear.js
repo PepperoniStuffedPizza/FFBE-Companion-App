@@ -5,7 +5,8 @@
 // Data: data/team-gear.json (tools/ffbe-team.mjs gear): Global equipment and materia with their stats and passives.
 // The unit's own passives (data/team-passives.json: killers, +% stats, doublehand, weapon-type bonuses, dual wield) are
 // counted first, so gear shares the game's caps with them and builds on them.
-// Not counted: espers, gear enhancements, how many copies you own, and conditions other than the weapon type held.
+// Effects with a condition (a type or item worn, a weapon's element, doublehand with a kind of weapon) count when the set
+// meets it; low-HP boosts count a little. Not counted: espers, gear enhancements, accuracy, jumps, and summons.
 // A rough guide, like the rest of the builder.
 import { G, load, h, fmt } from './core.js';
 import { itemIcon } from './items.js';
@@ -95,12 +96,38 @@ function weights(role, m, f) {
 const sumOf = items => {
   const st = [0, 0, 0, 0, 0, 0], fx = {};
   for (const x of items) { for (let i = 0; i < 6; i++) st[i] += x.st[i] || 0; for (const k in x.fx) fx[k] = (fx[k] || 0) + x.fx[k]; }
-  return { st, fx };
+  return { st, fx, its: items };
 };
+// effects that hold only when the set meets a condition ("c~<when>~<effect>", tools/ffbe-team.mjs gearEffects): wearing a type
+// (T.Light Shield), an item (N.elven ring), a weapon element (E.fire), one weapon held one- or two-handed (1h / 2h); low: when
+// HP is low (a quarter, at most +25%, for the score only). Uncollapsing Will's "HP +30% with a light shield" counts for a unit that
+// wears one, and for nothing on one that can't (reported 2026-12-14)
+const condList = fx => Object.entries(fx).filter(([k]) => k.startsWith('c~')).map(([k, v]) => { const j = k.indexOf('~', 2); return [k.slice(2, j), k.slice(j + 1), v]; });
+const tests = new Map(), pasCx = new WeakMap();
+const testOf = c => {
+  let t = tests.get(c);
+  if (!t) {
+    const alts = c.split('|').map(a => (a === '1h' ? x => x.single && !x.two : a === '2h' ? x => x.single && x.two
+      : a[0] === 'T' ? x => x.types.has(a.slice(2)) : a[0] === 'N' ? x => x.names.has(a.slice(2)) : a[0] === 'E' ? x => x.wels.has(a.slice(2)) : () => false));
+    tests.set(c, (t = x => alts.some(f => f(x))));
+  }
+  return t;
+};
+// its: everything worn; wpn: the weapons held. Returns { on: effects that hold, low: the low-HP ones }
+export function condFx(its, wpn, pas = {}) {
+  const ctx = { types: new Set(its.map(y => y.type)), names: new Set(its.map(y => y.name.toLowerCase())), wels: new Set(wpn.flatMap(w => w.els || [])),
+    single: wpn.length === 1, two: wpn.length === 1 && !!wpn[0].two };
+  const on = {}, low = {};
+  for (const l of [...its.map(y => (y.cx ??= condList(y.fx))), pasCx.get(pas) || (pasCx.set(pas, condList(pas)), pasCx.get(pas))]) {
+    for (const [c, k, v] of l) { if (c === 'low') low[k] = (low[k] || 0) + v; else if (testOf(c)(ctx)) on[k] = (on[k] || 0) + v; }
+  }
+  return { on, low };
+}
 const elFactor = (e, f) => (f.res ? Math.min(2, Math.max(0.1, 1 - (f.res[e] || 0) / 100)) : f.weak.has(e) ? 1.25 : f.resist.has(e) ? 0.75 : 1);
 function evaluate(rest, x, wpn, shield, U) {
   const { m, f, role, w } = U;
-  const fx = k => (rest.fx[k] || 0) + (x?.fx[k] || 0) + (U.pas[k] || 0); // the unit's own passives count toward every cap
+  const { on, low } = condFx(x ? [...rest.its, x] : rest.its, wpn, U.pas);
+  const fx = k => (rest.fx[k] || 0) + (x?.fx[k] || 0) + (U.pas[k] || 0) + (on[k] || 0); // the unit's own passives count toward every cap
   const single = wpn.length === 1, dual = wpn.length === 2;
   const base = m.p.stats || [4000, 200, 200, 200, 200, 200];
   const tot = {};
@@ -108,13 +135,15 @@ function evaluate(rest, x, wpn, shield, U) {
   for (let i = 0; i < 6; i++) {
     const s = STAT[i];
     if (!w[s]) continue;
-    let pct = fx(`p${s}`);
-    for (const t of new Set(wpn.map(wp => wp.type))) pct += fx(`t~${t}~${s}`); // once, even with two katanas
+    const pct = fx(`p${s}`); // a weapon-type boost counts once, even with two katanas (condFx)
     const dh = single ? Math.min(300, fx(`d${s}`) + (shield ? 0 : fx(`D${s}`))) : 0;
     const dw = dual ? Math.min(100, fx(`w${s}`)) : 0;
     const eq = rest.st[i] + (x?.st[i] || 0);
-    tot[s] = base[i] * (1 + Math.min(400, pct) / 100) + eq * (1 + (dh + dw) / 100) + fx(`f${s}`);
-    v += w[s] * Math.log(Math.max(1, tot[s]));
+    const rest_ = eq * (1 + (dh + dw) / 100) + fx(`f${s}`);
+    tot[s] = base[i] * (1 + Math.min(400, pct) / 100) + rest_;
+    // a boost that waits for low HP may never come: a quarter of it, at most +25%
+    const lo = low[`p${s}`] ? base[i] * (Math.min(400, pct + Math.min(100, low[`p${s}`]) / 4) - Math.min(400, pct)) / 100 : 0;
+    v += w[s] * Math.log(Math.max(1, tot[s] + lo));
   }
   const hits = role === 'phys' || role === 'mag' || role === 'hybrid';
   if (hits && f.races.length) {
@@ -132,6 +161,15 @@ function evaluate(rest, x, wpn, shield, U) {
   const tgt = fx('tgt');
   v += role === 'tank' ? 0.002 * tgt : tgt > 0 ? -0.001 * tgt : -0.0005 * tgt;
   v += (role === 'support' ? 2 : 1) * (0.0004 * fx('lbf') + 0.001 * fx('lbt')) + 0.001 * Math.min(30, fx('mpr'));
+  // the rest an item can bring: crits (physical hits), chains, MP cost, counters, guts, buffs it starts the battle with
+  if (role === 'phys' || role === 'hybrid') v += (role === 'phys' ? 1 : 0.5) * Math.log(1 + 0.5 * Math.min(100, fx('crit')) / 100);
+  if (hits) v += 0.001 * Math.min(100, fx('chm')) + 0.0005 * Math.min(100, fx('chs'));
+  v += (role === 'heal' || role === 'support' ? 0.004 : 0.002) * Math.min(50, fx('mpc'));
+  v += (role === 'tank' ? 0.002 : role === 'phys' ? 0.001 : 0) * Math.min(100, fx('ctr')) * f.phys;
+  v += (role === 'tank' ? 0.001 : 0.0005) * Math.min(100, fx('guts'));
+  const au = k => (fx(`au~${k}`) > 0 ? 1 : 0);
+  v += (role === 'tank' ? 0.08 : 0.03) * (au('protect') * f.phys + au('shell') * (1 - f.phys)) + (role === 'tank' ? 0.05 : 0.03) * au('regen')
+    + (role === 'mag' || role === 'heal' ? 0.06 : role === 'hybrid' ? 0.03 : 0) * au('faith') + (role === 'phys' ? 0.06 : role === 'hybrid' ? 0.03 : 0) * au('bravery');
   return { v, tot };
 }
 
@@ -214,22 +252,23 @@ export function optimize(m, f, items, pas = {}, o = {}) {
 }
 
 /* ---------- what an item brings, in words ---------- */
+// U.set: { its, wpn } of the whole set, so effects with a condition show when the set meets it ("+30% HP with a light shield")
+const whenWords = c => c.split('|').map(a => (a === '1h' ? 'one one-handed weapon' : a === '2h' ? 'a two-handed weapon' : a[0] === 'T' ? `a ${a.slice(2).toLowerCase()}`
+  : a[0] === 'E' ? `a ${elLabel(a.slice(2))} weapon` : a.slice(2).replace(/\b\w/g, ch => ch.toUpperCase()))).join(' or ');
 export function reasons(x, U, f, wpn, max = 5) {
   const out = [];
-  const w = U.w;
-  STAT.forEach((s, i) => { if (x.st[i] && w[s]) out.push(`${x.st[i] > 0 ? '+' : ''}${x.st[i]} ${s}`); });
-  for (const s of STAT) {
-    if (!w[s]) continue;
-    if (x.fx[`p${s}`]) out.push(`+${x.fx[`p${s}`]}% ${s}`);
-    if (x.fx[`f${s}`]) out.push(`+${x.fx[`f${s}`]} ${s}`);
-    if (x.fx[`d${s}`] || x.fx[`D${s}`]) out.push(`+${(x.fx[`d${s}`] || 0) + (x.fx[`D${s}`] || 0)}% equipment ${s} with one weapon`);
-    if (x.fx[`w${s}`]) out.push(`+${x.fx[`w${s}`]}% equipment ${s} with two weapons`);
-    for (const t of new Set(wpn.map(wp => wp.type))) if (x.fx[`t~${t}~${s}`]) out.push(`+${x.fx[`t~${t}~${s}`]}% ${s} with a ${t.toLowerCase()}`);
-  }
-  const hits = U.role !== 'tank' && U.role !== 'heal' && U.role !== 'support';
-  if (hits) for (const r of f.races) {
-    const kp = x.fx[`kP~${r}`] || 0, km = x.fx[`kM~${r}`] || 0, k = U.role === 'mag' ? km : U.role === 'phys' ? kp : Math.max(kp, km);
-    if (k) out.push(`+${k}% vs ${r}`);
+  STAT.forEach((s, i) => { if (x.st[i] && U.w[s]) out.push(`${x.st[i] > 0 ? '+' : ''}${x.st[i]} ${s}`); });
+  out.push(...fxWords(x.fx, U, f));
+  if (U.set) {
+    const its = x.slot === 'Passive' ? U.set.its : U.set.its.includes(x) ? U.set.its : [...U.set.its, x];
+    const by = new Map();
+    for (const [c, k, v] of x.slot === 'Passive' ? condList(x.fx) : (x.cx ??= condList(x.fx))) {
+      const held = c === 'low' || condFx([...its.filter(y => y !== x), { type: '', name: '', fx: { [`c~${c}~${k}`]: v } }], U.set.wpn).on[k];
+      if (!held) continue;
+      if (!by.has(c)) by.set(c, {});
+      by.get(c)[k] = v;
+    }
+    for (const [c, fx] of by) for (const l of fxWords(fx, U, f)) out.push(`${l} ${c === 'low' ? 'when HP is low' : `with ${whenWords(c)}`}`);
   }
   if (x.slot === 'Weapon' && x.els.length) {
     for (const e of x.els) {
@@ -237,16 +276,41 @@ export function reasons(x, U, f, wpn, max = 5) {
       out.push(r < 0 ? `${elLabel(e)}: the boss takes ${-Math.round(r)}% more` : r > 0 ? `${elLabel(e)}: resisted ${Math.round(r)}%` : `${elLabel(e)} element`);
     }
   }
-  for (const e of Object.keys(f.els)) if (x.fx[`r~${e}`]) out.push(`${elLabel(e)} resistance ${x.fx[`r~${e}`]}%`);
-  for (const a of f.ails) if (x.fx[`a~${a}`]) out.push(`${ailLabel(a)} resistance ${x.fx[`a~${a}`]}%`);
-  if (x.fx.evP) out.push(`${x.fx.evP}% physical evade`);
-  if (x.fx.evM) out.push(`${x.fx.evM}% magic evade`);
-  if (x.fx.tgt) out.push(x.fx.tgt > 0 ? `Draws attacks (+${x.fx.tgt}%)` : `Avoids attacks (${x.fx.tgt}%)`);
   if (x.dw) out.push('Lets it hold two weapons');
-  if (x.fx.lbf) out.push(`+${x.fx.lbf}% LB fill`);
-  if (x.fx.lbt) out.push(`+${x.fx.lbt} LB per turn`);
-  if (x.fx.mpr) out.push(`${x.fx.mpr}% MP per turn`);
   return out.slice(0, max);
+}
+// what a set of effects brings, in words (only what this unit's job and this fight use)
+function fxWords(fx, U, f) {
+  const out = [];
+  const w = U.w;
+  for (const s of STAT) {
+    if (!w[s]) continue;
+    if (fx[`p${s}`]) out.push(`+${fx[`p${s}`]}% ${s}`);
+    if (fx[`f${s}`]) out.push(`+${fx[`f${s}`]} ${s}`);
+    if (fx[`d${s}`] || fx[`D${s}`]) out.push(`+${(fx[`d${s}`] || 0) + (fx[`D${s}`] || 0)}% equipment ${s} with one weapon`);
+    if (fx[`w${s}`]) out.push(`+${fx[`w${s}`]}% equipment ${s} with two weapons`);
+  }
+  const hits = U.role !== 'tank' && U.role !== 'heal' && U.role !== 'support';
+  if (hits) for (const r of f.races) {
+    const kp = fx[`kP~${r}`] || 0, km = fx[`kM~${r}`] || 0, k = U.role === 'mag' ? km : U.role === 'phys' ? kp : Math.max(kp, km);
+    if (k) out.push(`+${k}% vs ${r}`);
+  }
+  for (const e of Object.keys(f.els)) if (fx[`r~${e}`]) out.push(`${elLabel(e)} resistance ${fx[`r~${e}`]}%`);
+  for (const a of f.ails) if (fx[`a~${a}`]) out.push(`${ailLabel(a)} resistance ${fx[`a~${a}`]}%`);
+  if (fx.evP) out.push(`${fx.evP}% physical evade`);
+  if (fx.evM) out.push(`${fx.evM}% magic evade`);
+  if (fx.tgt) out.push(fx.tgt > 0 ? `Draws attacks (+${fx.tgt}%)` : `Avoids attacks (${fx.tgt}%)`);
+  if (fx.lbf) out.push(`+${fx.lbf}% LB fill`);
+  if (fx.lbt) out.push(`+${fx.lbt} LB per turn`);
+  if (fx.mpr) out.push(`${fx.mpr}% MP per turn`);
+  if (fx.crit && (U.role === 'phys' || U.role === 'hybrid')) out.push(`+${fx.crit}% critical hits`);
+  if (fx.chm && hits) out.push(`+${fx.chm}% chain cap`);
+  if (fx.chs && hits) out.push(`Chains build ${fx.chs}% faster`);
+  if (fx.mpc) out.push(`${fx.mpc}% less MP used`);
+  if (fx.ctr && (U.role === 'tank' || U.role === 'phys')) out.push(`${fx.ctr}% counter`);
+  if (fx.guts) out.push(`${fx.guts}% chance to survive a fatal hit`);
+  for (const b of ['protect', 'shell', 'regen', 'faith', 'bravery']) if (fx[`au~${b}`]) out.push(`Starts with ${b[0].toUpperCase()}${b.slice(1)}`);
+  return out;
 }
 
 /* ---------- the section ---------- */
@@ -259,9 +323,10 @@ export function gearCards(party, fight, items, cut, P = {}) {
   return party.map(m => {
     const pas = passivesOf(P, m.id, m.tier);
     const r = optimize(m, fight, pool, pas);
-    const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight), pas };
-    const total = key => (pas[key] || 0) + SLOTS.reduce((s, [k]) => s + (r.set[k]?.fx[key] || 0), 0);
-    const wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon');
+    const wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon'), its = SLOTS.map(([k]) => r.set[k]).filter(Boolean);
+    const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight), pas, set: { its, wpn } };
+    const { on } = condFx(its, wpn, pas);
+    const total = key => (pas[key] || 0) + (on[key] || 0) + its.reduce((s, x) => s + (x.fx[key] || 0), 0);
     const main = r.role === 'mag' ? 'MAG' : r.role === 'phys' ? 'ATK' : r.role === 'hybrid' ? 'ATK' : r.role === 'heal' ? 'SPR' : 'HP';
     const kill = fight.races.length && (r.role === 'phys' || r.role === 'mag' || r.role === 'hybrid')
       ? Math.round(fight.races.reduce((a, rc) => a + Math.min(300, total(`k${r.role === 'mag' ? 'M' : 'P'}~${rc}`)), 0) / fight.races.length) : 0;
