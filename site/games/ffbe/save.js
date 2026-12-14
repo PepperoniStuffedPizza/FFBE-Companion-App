@@ -221,7 +221,11 @@ export function writeParty(s0, plan) {
     const r = byIid.get(m.iid);
     if (!r) throw new Error('A unit of the party is no longer in this save.');
     r.equipment = Object.fromEntries(Object.entries(SLOT_NO).map(([k, n]) => [n, m.set[k] ? m.set[k].slice(1) : '0']));
-    const slots = arr(r.materia, 6).length;
+    // m.slots: the slots of the copy's form in the game (planGear / formSlots). Exvius Offline keeps a unit's materia list as it
+    // was when it awakens, so a Garland awakened from 5★ (no slots) to 6★ (4) has [] in the save; the game reads the count
+    // from the form and shows 4 empty slots. The list is written as long as the form's slots, the shape a new copy gets
+    // (["0"] × slots), and never shorter than it was (reported 2026-12-14)
+    const slots = Math.max(arr(r.materia, 6).length, Math.min(MATERIA_SLOTS.length, num(m.slots, 6) || 0));
     if (slots) r.materia = MATERIA_SLOTS.slice(0, slots).map(k => (m.set[k] ? m.set[k].slice(1) : '0'));
   }
   // 4. the deck: these units in order. The leader is member_type 0 and everyone else 1, as the game writes it (a party

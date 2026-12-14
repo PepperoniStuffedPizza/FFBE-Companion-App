@@ -700,6 +700,23 @@ await test('save export: units not in the save and the friend are left out and n
   assert.equal(A.next.roster[2].materia.length, 3);
   for (const r of A.next.roster.slice(0, 4)) assert.ok(r.equipment['1'] !== '0' && r.materia.some(x => x !== '0'), 'a unit got no weapon or materia');
 });
+await test('save export: a copy awakened from a form with no slots (its save list is []) gets its form\'s materia slots, as the game shows them', async () => {
+  const s0 = JSON.parse(JSON.stringify(save0)), view = SV.exportView(s0, saveMap), { members } = X.matchCopies([PARTY[0]], view.copies);
+  const r = s0.roster.find(x => String(x.instance_id) === members[0].copy.iid); r.materia = [];
+  members[0].copy.slots = 0; // what the save's list says
+  const unitOf = async id => JSON.parse(await fs.readFile(path.join(DATA, 'units', `${id}.json`), 'utf8'));
+  await X.formSlots(members, unitOf);
+  const form = (await unitOf(members[0].copy.uid)).forms.find(f => f.label === members[0].copy.f);
+  assert.equal(members[0].copy.slots, form.slots, 'slots not taken from the form'); assert.ok(form.slots >= 4);
+  const plan = X.planGear({ members, items: allItems, fight: fightX, P: PX, stock: SV.freeStock(s0, members.map(x => x.copy.iid)), known, addMissing: false });
+  const next = SV.writeParty(s0, { deck: 3, lead: 0, members: plan.members.map(x => ({ iid: x.copy.iid, slots: x.copy.slots, set: Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, v.key])) })), add: {} });
+  const mat = next.roster.find(x => String(x.instance_id) === members[0].copy.iid).materia;
+  assert.equal(mat.length, 4, 'materia list not as long as the form\'s slots'); assert.ok(mat.some(x => x !== '0'), 'no materia worn');
+  assert.deepEqual(SV.checkState(next, s0, known), []);
+  // never shorter than the save's list, and a list without a slot count from the page is kept as long as it is
+  const keep = SV.writeParty(save0, { deck: 3, lead: 0, members: [{ iid: members[0].copy.iid, slots: 1, set: {} }], add: {} });
+  assert.equal(keep.roster.find(x => String(x.instance_id) === members[0].copy.iid).materia.length, save0.roster.find(x => String(x.instance_id) === members[0].copy.iid).materia.length);
+});
 await test('save export: adding wears the sets the cards show, adds exactly the missing copies, and only known ids', () => {
   for (const x of B.plan.members) for (const [k, it] of Object.entries(B.shown.get(x.m.id))) if (it && (!k.startsWith('M') || ['M1', 'M2', 'M3', 'M4'].indexOf(k) < x.copy.slots)) assert.equal(x.set[k]?.key, it.key, `${x.m.name} ${k}`);
   const own = own0(), need = wornAll(B.next);

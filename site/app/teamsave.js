@@ -96,6 +96,18 @@ export function matchCopies(party, copies) {
   }
   return { members, skipped };
 }
+// each copy's materia slots as the game counts them: its form's slots in the unit data (Exvius Offline reads them from the
+// form), or its save list's length when that is longer or the form isn't listed. A unit awakened from a form with fewer
+// slots keeps its old, shorter list in the save (Garland 5★ → 6★: [] where the game shows 4): reading the list alone
+// gave it no materia (reported 2026-12-14). unitOf(id) loads a unit's data file
+export async function formSlots(members, unitOf) {
+  await Promise.all(members.map(async x => {
+    const d = await unitOf(x.copy.uid).catch(() => null);
+    const n = d?.forms?.find(f => f.label === x.copy.f)?.slots;
+    if (n > x.copy.slots) x.copy.slots = n;
+  }));
+  return members;
+}
 // gear per member. owned only: the optimizer over what is free, unit by unit. addMissing: the cards' own sets (shown),
 // owned copies first, the rest added (known ids only). Returns { members: [{ …, set: { slot: item } , added: Set }], add }
 export function planGear({ members, items, fight, P, stock, known, addMissing, shown }) {
@@ -171,14 +183,15 @@ export async function openExport(ctx) {
       const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')));
       clientMatches(raw, manifest);
       status.textContent = `Save checked: ${manifest.profile_name || manifest.source_slot || 'your save'}${manifest.exported_at ? `, exported ${fmt.date(manifest.exported_at.slice(0, 10), true)}` : ''}.`;
-      showPlan({ A, s, manifest, raw, file: f.name });
+      await showPlan({ A, s, manifest, raw, file: f.name });
     } catch (e) { status.textContent = e.message || String(e); }
   };
 
-  function showPlan({ A, s, manifest, raw }) {
+  async function showPlan({ A, s, manifest, raw }) {
     const view = A.exportView(s, map);
     const { members, skipped } = matchCopies(ctx.party, view.copies);
     if (!members.length) { body.replaceChildren(h('p', 'None of the party\'s units is in this save, so there is nothing to export.')); return; }
+    await formSlots(members, id => load(`data/units/${id}.json`));
     const stock = A.freeStock(s, members.map(x => x.copy.iid));
     const shown = new Map((ctx.cards || []).map(c => c.gearSet).filter(g => g && !g.friend).map(g => [g.id, g.set]));
     const empty = view.decks.find(d => !d.n);
@@ -187,7 +200,7 @@ export async function openExport(ctx) {
     const draw = () => {
       const plan = planGear({ members, items: ctx.items, fight: ctx.fight, P: ctx.P, stock, known, addMissing, shown });
       const order = plan.members, leadIdx = Math.max(0, order.findIndex(x => x.m.id === ctx.leadId));
-      const next = A.writeParty(s, { deck, lead: leadIdx, members: order.map(x => ({ iid: x.copy.iid, set: Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, v.key])) })), add: plan.add });
+      const next = A.writeParty(s, { deck, lead: leadIdx, members: order.map(x => ({ iid: x.copy.iid, slots: x.copy.slots, set: Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, v.key])) })), add: plan.add });
       const issues = A.checkState(next, s, known);
       const adds = Object.entries(plan.add).map(([k, n]) => `${n}× ${ctx.items.find(x => x.key === k)?.name || k}`);
       const d = view.decks.find(x => x.id === deck);

@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.45",
+    "date": "2026-12-14",
+    "changes": [
+      "Export to save: a unit awakened from a form with fewer materia slots now gets all of its form's slots. Exvius Offline keeps a unit's old materia list when it awakens, so a 6★ Garland awakened from 5★ (no slots) had an empty list in the save, and the export gave him no materia. The slots now come from the unit's form, as the game counts them.",
+      "The note added in 1.0.44 (\"has no materia slots in the game\") is gone."
+    ]
+  },
+  {
     "version": "1.0.44",
     "date": "2026-12-14",
     "changes": [

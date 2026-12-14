@@ -742,3 +742,9 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] The preview hid the materia rows without a word: it now says "Your 5★ copy has no materia slots in the game, so it gets no materia. Awaken it to a form with slots to wear them" (or how many fit when it's 1–3).
 - [x] Test: a 0-slot copy is planned no materia and its materia list stays [] after writeParty.
 - [x] Reverted (2026-12-14, asked): the preview note and its test are taken out; the user's Garland is 6★, so missing slot counts were not the cause. Asked before any further change.
+
+## Phase 79: materia slots from the unit's form on export v1.0.45 (2026-12-14)
+- [x] Reported: a 6★ Garland got no materia from Export to save (the v1.0.44 note was wrong for it and was reverted).
+- [x] Cause (Exvius Offline source): awakening (`renew_unit_instance`) keeps the copy's materia list, so Garland 5★ (0 slots) → 6★ (4) keeps `[]`; the game takes the slot count from the form's master (`unit_materia_slots`) and pads with "0". The export read the list's length, so 0 slots.
+- [x] teamsave.js `formSlots(members, unitOf)`: a copy's slots = its form's `slots` in data/units/<id>.json when larger than the list; the page passes `slots` to writeParty. save.js writeParty: the list is written max(list length, form slots) long (≤ 4), the shape a new copy gets (["0"] × slots), never shorter.
+- [x] Test: a copy with [] and a 4-slot form gets 4 entries with materia, checkState clean; a smaller count never shortens a list.
