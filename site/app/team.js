@@ -177,6 +177,13 @@ function dmgOf(m, c) {
 // party's best imperil on it (imperils don't stack: the strongest one; half of it, as it costs a turn and wears off),
 // kept between 0.3 and 2.5. So hitters, an imperiler and an imbuer on one element score above a mix of elements.
 // -> { rows: [[m, power, el | null]] strongest first, imp: { el: [%, who] }, imb: { el: who }, focus: el | null }
+// a party's element plan in a few words: "Dark: 3 hitters · imperil 130% (Emperor Adel) · imbue (Rain)"
+export function focusWords(pd, c) {
+  const fo = pd.focus; if (!fo) return null;
+  const n = pd.rows.filter(r => r[2] === fo).length;
+  return [`${n} hitter${n === 1 ? '' : 's'}`, pd.imp[fo] ? `imperil ${pd.imp[fo][0]}% (${pd.imp[fo][1].name})` : 'no imperil',
+    pd.imb[fo] ? `imbue (${pd.imb[fo].name})` : null, c.weak.has(fo) || (c.res?.[fo] || 0) < 0 ? 'boss weak' : null].filter(Boolean).join(' · ');
+}
 export function partyDmg(ms, c) {
   if (c.noMag) ms = ms.map(nmView);
   const imp = {}, imb = {};
@@ -769,6 +776,7 @@ export async function teamView() {
       .sort((a, b) => b[1] - a[1] || b[0].pow - a[0].pow).slice(0, 3).map(([x]) => x);
     if (!top.length) return null;
     const now = [...others, m], fit0 = fitPct(now, needs, c);
+    const pd0 = partyDmg(now, c), fo0 = pd0.focus, fw0 = focusWords(pd0, c);
     const diff = x => {
       const then = [...others, as(x)], gain = [], lose = [];
       for (const n of needs) {
@@ -777,7 +785,9 @@ export async function teamView() {
         if (d >= 0.25) gain.push([n.w * d, needLabel(n)]); else if (d <= -0.25) lose.push([-n.w * d, needLabel(n)]);
       }
       const pickTop = l => l.sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, t]) => t);
-      return { gain: pickTop(gain), lose: pickTop(lose), fit: fitPct(then, needs, c) };
+      // the party's element re-planned with it in: its focus, and the imperil and imbue that go with it
+      const pd = partyDmg(then, c);
+      return { gain: pickTop(gain), lose: pickTop(lose), fit: fitPct(then, needs, c), pd };
     };
     return h('div.talts', h('p.fg-l', 'Closest alternatives'),
       aside.size ? h('p.dim.small', `Units set aside by Another team (${aside.size}) aren't offered. Press Auto-pick to start over with every unit.`) : null,
@@ -792,7 +802,10 @@ export async function teamView() {
         h('span.tp-t', h('b', x.name), h('span.dim', ` ${tierLabel(x.tier)}`), !isF && readBox().units[x.id] && st.pool === 'all' ? h('span.tp-mine', 'In box') : null,
           // its job, so a swap that changes the party's shape (a damage dealer for a support) shows at a glance
           h('span.talts-types', typesOf(fv(x).p).map(typePill)),
-          h('span.talts-d.small', d.gain.map(t => h('span.talts-g', `+${t}`)), d.lose.map(t => h('span.talts-x', `−${t}`)), !d.gain.length && !d.lose.length ? h('span.dim', 'Covers the same needs') : null)),
+          h('span.talts-d.small', d.gain.map(t => h('span.talts-g', `+${t}`)), d.lose.map(t => h('span.talts-x', `−${t}`)), !d.gain.length && !d.lose.length ? h('span.dim', 'Covers the same needs') : null),
+          // spelled out only where it changes the plan (another element, hitter count, imperil or imbue)
+          !d.pd.focus ? null : d.pd.focus === fo0 && focusWords(d.pd, c) === fw0 ? h('span.talts-f.small', `Same ${elCfg(fo0).label} plan`)
+            : h('span.talts-f.small', h('b', fo0 && fo0 !== d.pd.focus ? `${elCfg(fo0).label} → ${elCfg(d.pd.focus).label}: ` : `${elCfg(d.pd.focus).label}: `), focusWords(d.pd, c))),
         h('span.tp-gain', { title: 'The fit with this unit instead' }, `${d.fit}%`, df ? h('span.dim.small', ` ${df > 0 ? '+' : '−'}${Math.abs(df)}`) : null)));
       })));
   }
@@ -1106,10 +1119,8 @@ export async function teamView() {
   function drawDamage(c, ms) {
     const pd = partyDmg(ms, c), hitters = pd.rows;
     // the element the party is built around: its hitters, and the imperil and imbue on it
-    const fo = pd.focus, foN = fo ? hitters.filter(r => r[2] === fo).length : 0;
-    const focusLine = fo ? h('p.tdmg-focus', h('b', `${elCfg(fo).label} focus: `), [`${foN} hitter${foN === 1 ? '' : 's'}`,
-      pd.imp[fo] ? `${elCfg(fo).label} imperil ${pd.imp[fo][0]}% (${pd.imp[fo][1].name})` : `no ${elCfg(fo).label.toLowerCase()} imperil`,
-      pd.imb[fo] ? `imbue (${pd.imb[fo].name})` : null, c.weak.has(fo) || (c.res?.[fo] || 0) < 0 ? 'the boss is weak to it' : null].filter(Boolean).join(' · ')) : null;
+    const fo = pd.focus;
+    const focusLine = fo ? h('p.tdmg-focus', h('b', `${elCfg(fo).label} focus: `), focusWords(pd, c)) : null;
     const elRow = G.cfg.elements.map(e => {
       const deal = ms.filter(m => m.p.els.includes(e.id)), imb = ms.some(m => m.p.imb.includes(e.id)), imp = Math.max(0, ...ms.map(m => m.p.imp[e.id] || 0));
       const st2 = c.weak.has(e.id) ? 'weak' : c.resist.has(e.id) ? 'resist' : '';

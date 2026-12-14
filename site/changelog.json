@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.48",
+    "date": "2026-12-14",
+    "changes": [
+      "Team Builder: each closest alternative re-plans the party's element with that unit in and says what changes, e.g. \"Fire → Wind: 3 hitters · imperil 130% (Fundamental Force) · imbue (Fundamental Force) · boss weak\", or \"Same Fire plan\". Its fit already counted this; now it shows. The Damage section's focus line uses the same words."
+    ]
+  },
+  {
     "version": "1.0.47",
     "date": "2026-12-14",
     "changes": [

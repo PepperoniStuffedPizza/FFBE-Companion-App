@@ -760,3 +760,8 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] Damage section: a focus line (hitters, imperil and who brings it, imbue, boss weak) and the element on each bar.
 - [x] Checked: Trial of the Creator → Fire focus (Emperor imperil 120%); Dark Symphony → Light (Agrias 130%); Gilgamesh → Fire, imbue (Fundamental Force), weak. Tests: aligned element + imperil beats a mix; imperil at half; imbue picked for a neutral hitter, not when resisted; weakness on top.
 - [x] Found by the alternatives test: the page's fit read units through fightView (v1.0.46) but the alternatives and auto-pick read the raw imperil, so a preview showed 83% and gave 82%. `meet` now applies fightView itself (cached per context). Test: a Wind-only imperiler doesn't meet a Dark-weak fight's imperil need.
+
+## Phase 82: alternatives re-plan the party's element v1.0.48 (2026-12-14)
+- [x] Asked: alternatives should be considered with the adjustments after they're added; the user chose "re-plan the team's element" (over re-picking the rest of the team or re-gearing the candidate).
+- [x] team.js `focusWords(pd, c)`: a party's element plan in words (hitters, imperil and who brings it, imbue, boss weak). altsFor runs partyDmg on the party with each candidate in; a line under it says "Old → New: …" when the element changes, "El: …" when the plan around it changes, else "Same El plan". The fit (meet dmg via partyDmg) already counted it. drawDamage's focus line uses focusWords.
+- [x] Checked: Trial of the Creator (all "Same Fire plan"); Gilgamesh: Mercenary Ramza → "Fire → Wind: 3 hitters · imperil 130% (Fundamental Force) · imbue (Fundamental Force) · boss weak". Test: focusWords text, none without a hitter.

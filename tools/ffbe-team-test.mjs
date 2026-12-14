@@ -136,6 +136,8 @@ await test('damage as a team: hitters, an imperiler and an imbuer on one element
   const aligned = T.meet(needs[0], [fireA, fireB, impF], c).s, mixed = T.meet(needs[0], [fireA, windC, impW], c).s;
   assert.ok(aligned > mixed + 0.05, `aligned ${aligned} vs mixed ${mixed}`);
   const pd = T.partyDmg([fireA, fireB, impF], c);
+  assert.equal(T.focusWords(pd, c), '2 hitters · imperil 130% (Fire Imperil)', 'the plan an alternative shows');
+  assert.equal(T.focusWords(T.partyDmg([impF], c), c), null, 'no hitter, no plan');
   assert.equal(pd.focus, 'fire'); near(pd.rows[0][1], 80 * (1 + 130 / 200), 'imperil counts half');
   // an imbue lets a physical hitter take the element; a resisted element is left for a better one
   const neutral = mk('Neutral', { powP: 80 }), imbF = mk('Fire Imbuer', { imb: ['fire'], imp: { fire: 100 } });
@@ -807,7 +809,7 @@ if (process.argv.includes('--browser')) {
       for (const slot of [0, 2, 'f']) {
         await (slot === 'f' ? p.locator('.tslot').last() : p.locator('.tslot').nth(slot)).click();
         await p.waitForSelector('.talts li');
-        const row = p.locator('.talts li').first(), shown = +(await row.locator('.tp-gain').innerText()).match(/\d+/)[0], who = await row.locator('b').innerText();
+        const row = p.locator('.talts li').first(), shown = +(await row.locator('.tp-gain').innerText()).match(/\d+/)[0], who = await row.locator('.tp-t > b').innerText();
         await row.locator('button').click(); await p.waitForTimeout(300);
         const got = await fit(), now = await names();
         if (got !== shown || !now.includes(who)) bad.push(`${ev} slot ${slot}: ${who} showed ${shown}%, got ${got}%${now.includes(who) ? '' : ' (not swapped in)'}`);
@@ -830,7 +832,7 @@ if (process.argv.includes('--browser')) {
     // the closest alternatives keep the set-aside units out too, and say so; each shows its job
     const cur = await names();
     await p.locator('.tslot').nth(2).click(); await p.waitForSelector('.talts li');
-    const alts = await p.locator('.talts li b').allInnerTexts();
+    const alts = await p.locator('.talts li .tp-t > b').allInnerTexts();
     const back = alts.filter(n => seen.has(n) && !cur.includes(n));
     assert.equal(back.length, 0, `set-aside units offered: ${back.join(', ')}`);
     assert.match(await p.locator('.talts').innerText(), /set aside by Another team/);
@@ -861,7 +863,7 @@ if (process.argv.includes('--browser')) {
     assert.ok(!(await names()).includes(first), 'still in the party');
     for (let k = 0; k < 3; k++) { await auto(k ? 'Another team' : /^Auto-pick$/); assert.ok(!(await names()).includes(first), `picked again (press ${k + 1})`); }
     await p.locator('.tslot').nth(1).click(); await p.waitForSelector('.talts li');
-    assert.ok(!(await p.locator('.talts li b').allInnerTexts()).includes(first), 'offered as an alternative');
+    assert.ok(!(await p.locator('.talts li .tp-t > b').allInnerTexts()).includes(first), 'offered as an alternative');
     await p.locator('dialog button', { hasText: /^Close$/ }).click();
     assert.ok(!(await p.locator('.trecs .trec-n').allInnerTexts()).includes(first), 'still recommended');
     // the picker: search for it, it is gone; exclude a second unit from the picker's ✕
