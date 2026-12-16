@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.49",
+    "date": "2026-12-16",
+    "changes": [
+      "Team Builder: 170 events with no FFBE Wiki page are now in the event picker, marked Exvius Offline (Abyss Hole - Floor 55, Vortex fights, ranking events and more), with their bosses read from the game's own monster tables as Exvius Offline keeps them: level, HP, element and ailment resistances, race, and every skill with its damage type, element, target and multiplier, ailments, imperil, breaks, buffs and dispels. What to bring, auto-pick and the fit work from these as they do for wiki events, and the events' missions are listed. The data has no attack order, so each skill counts the same; a few Japan-only bosses and skills keep their Japanese names."
+    ]
+  },
+  {
     "version": "1.0.48",
     "date": "2026-12-14",
     "changes": [

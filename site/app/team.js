@@ -921,7 +921,8 @@ export async function teamView() {
       EV.bonus?.length ? [h('h3.sub', 'Event bonus units'), bonusList(EV.bonus)] : null,
       EV.clears?.length ? [h('h3.sub', `Clears by other players (${EV.clears.length})`), clearsList(EV.clears)] : null,
       EV.strategy?.length ? h('details.tstrat', h('summary', 'Strategy notes from the wiki'), h('ul.small', EV.strategy.map(t => h('li', { class: t.startsWith('· ') ? 'sub' : null }, t.replace(/^· /, '')))), strategyUnits()) : null,
-      h('p.fine', 'Boss data from the event\'s wiki page. The wiki does not list every attack, and the game may have changed a fight later: treat this as a starting point.'));
+      h('p.fine', EV.eo ? ['This event has no FFBE Wiki page. Boss data from the game\'s own tables as ', h('a', { href: 'https://github.com/Elvlin/exvius-offline', target: '_blank', rel: 'noopener' }, 'Exvius Offline'), ' keeps them (stats, resistances, race and skills, some of them rebuilt by its author from published stats): treat this as a starting point.']
+        : 'Boss data from the event\'s wiki page. The wiki does not list every attack, and the game may have changed a fight later: treat this as a starting point.'));
   }
   // the event's missions: tick the ones you are going for, and the needs, pool and slots follow
   function missionList(ms, c) {
@@ -958,7 +959,7 @@ export async function teamView() {
       const res = q ? search(idx.map(r => ({ id: r.id, name: r.title, words: [r.server, r.races, r.weak, r.labels] })), q).map(x => idx.find(r => r.id === x.entry.id)) : idx;
       put(list, ...res.slice(0, 12).map(r => h('li', h('button.tevrow', { type: 'button', async onclick() { st.ev = r.id; st.d = null; st.ms.clear(); await loadEvent(); draw(); } },
         bannerImg(artFor(r.id, r.banner), '', false, r.title),
-        h('span.tev-rt', h('b', r.title), h('span.dim.small', `${fmt.date(r.start, true)} · ${r.server === 'JP' ? 'Japan' : 'Global'} · ${r.bosses} boss${r.bosses === 1 ? '' : 'es'}${r.bonus ? ` · ${r.bonus} bonus units` : ''}`),
+        h('span.tev-rt', h('b', r.title), h('span.dim.small', `${fmt.date(r.start, true)} · ${r.server === 'JP' ? 'Japan' : r.server === 'EO' ? 'Exvius Offline' : 'Global'} · ${r.bosses} boss${r.bosses === 1 ? '' : 'es'}${r.bonus ? ` · ${r.bonus} bonus units` : ''}`),
           h('span.tev-els', (r.weak ? r.weak.split(',') : []).map(e => img(elCfg(e).icon, `Weak to ${elCfg(e).label}`, { w: 20, h: 20, cls: 'elic' })), r.races ? h('span.dim.small', ` ${r.races.replace(/,/g, ', ')}`) : null))))),
       res.length > 12 ? h('li.dim.small', `${fmt.num(res.length - 12)} more: search to narrow`) : null);
       if (!res.length) put(list, h('li.dim', 'No event matches.'));
@@ -982,13 +983,15 @@ export async function teamView() {
       Object.keys(b.res).length ? h('div.tres-row', Object.entries(b.res).sort((x, y) => (x[1] === 'null' ? 999 : x[1]) - (y[1] === 'null' ? 999 : y[1])).map(([e, v]) => resChip(e, v))) : h('p.small.dim', 'No element resistances listed.'),
       immune.length ? h('p.small', h('span.dim', 'Immune to '), immune.map(x => ailCfg(x).label).join(', ')) : null,
       b.other ? h('p.small.dim', b.other) : null,
-      a.n ? h('p.small', `${a.n} listed attacks`, dmgN ? `: ${a.phys} physical, ${a.mag} magic${a.hyb ? `, ${a.hyb} hybrid` : ''}` : '', a.fixed ? `, ${a.fixed} fixed` : '', a.aoe ? ` · ${a.aoe} hit the whole party` : '',
+      a.n ? h('p.small', `${a.n} ${a.eo ? 'skills' : 'listed attacks'}`, dmgN ? `: ${a.phys} physical, ${a.mag} magic${a.hyb ? `, ${a.hyb} hybrid` : ''}` : '', a.fixed ? `, ${a.fixed} fixed` : '', a.aoe ? ` · ${a.aoe} hit the whole party` : '',
         a.ails.length ? ` · inflicts ${a.ails.map(x => (ailCfg(x).label || x).toLowerCase()).join(', ')}` : '', a.dispel ? ' · removes buffs' : '', a.death ? ' · can KO outright' : '')
         : h('p.small.dim', a.tips ? 'The wiki lists none of its attacks, but its tips say how it fights:' : 'The wiki lists none of its attacks.'),
       // attacks the wiki lists for the same boss elsewhere (another difficulty of this event, a rerun, the Japan page)
       a.from ? h('p.small.dim', ...(a.from[0] === EV.key ? [`Attacks as the wiki lists them for its ${a.from[2]} fight on this event.`]
         : ['Attacks from the wiki page of ', h('a', { href: `#/event/${a.from[0]}` }, a.from[1]), ', where the same boss appears.'])) : null,
       a.tips ? h('ul.small.tips', a.tips.lines.map(l => h('li', l))) : null,
+      // from the game's own tables (Exvius Offline): every skill it has, but not when it uses which
+      a.eo ? h('p.small.dim', 'Its skills from the game data. The data doesn\'t say when it uses which, so each counts the same.') : null,
       a.pattern?.length ? h('details.tatk', h('summary', 'How it fights'), h('ul.small', a.pattern.map(l => h('li', { class: l.startsWith('  ') ? 'ind' : null }, l.trim()))) ) : null,
       a.list?.length ? h('details.tatk', h('summary', `Attacks (${a.list.length})`),
         // one entry per attack (a five-column table broke words on phones): the name with its target, type and element, then the effect

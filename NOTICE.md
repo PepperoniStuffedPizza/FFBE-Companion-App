@@ -30,7 +30,7 @@ project. Exvius Offline is itself an unofficial fan project.
 | Official FFBE X account (@FFBE_EN) | Release dates and announcements | © SQUARE ENIX |
 | Square Enix Latin America press site | The FFBE logo | © SQUARE ENIX |
 | Gematsu | Server closure dates | Cited |
-| Exvius Offline by Elvlin (https://github.com/Elvlin/exvius-offline) | The Exvius Offline side and the save format | Used from the FFBE Offline repo |
+| Exvius Offline by Elvlin (https://github.com/Elvlin/exvius-offline) | The Exvius Offline side, the save format, and boss data for events with no wiki page (game monster tables) | Used from the FFBE Offline repo |
 | BF Companion (https://github.com/Nervequakes/BF-Companion) | Layout, design and approach | Credited above |
 
 Wiki-derived text is shown with its source on each page. Anything worked out rather than stated by a source is

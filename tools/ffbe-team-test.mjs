@@ -292,6 +292,44 @@ await test('imperil in a fight counts only the bosses\' weak elements (Emperor A
   assert.equal(T.meet(need, [wind], c).s, 0, 'a Wind-only imperiler meets a Dark-weak fight\'s imperil need');
   assert.equal(T.meet(need, [adel], c).s, 1);
 });
+// the offline app's game tables, written in the wiki's words (tools/ffbe-eo-bosses.mjs)
+const EOB = await import(pathToFileURL(path.join(ROOT, 'tools/ffbe-eo-bosses.mjs')));
+const sk = (name, kind, els, area, target, code, params) => ({ G4L0YIB2: name, Isb1GDe2: kind, Jn6BbR2P: els, oPD4yL58: area, a4hXTIm0: target, '2kq0BpnD': code, Ha9G5sCS: params });
+await test('Exvius Offline skills: the game\'s effect codes come out as the wiki writes them', () => {
+  // checked against the wiki: Infernal Flames, Paralyzing Pain, Vital Evanescence, Placid Mind, Tentacle Jab, Draw Slash
+  let w = EOB.skillWords(sk('Infernal Flames', '2', '1,0,0,0,0,0,0,0', '2@2', '1@1', '15@33', '0,0,0,0,0,150@-70,0,0,0,0,0,0,0,1,3'));
+  assert.equal(w.effect, 'Fire magic damage (1.5x) to all enemies. Reduce fire resistance (70%) for 3 turns to all enemies.');
+  assert.deepEqual([w.target, w.atk, w.element], ['AOE', 'Magic', 'Fire']);
+  w = EOB.skillWords(sk('Paralyzing Pain', '1', '0,0,0,0,0,0,0,0', '1@1', '1@1', '1@6', '0,0,0,0,0,0,600,0@0,0,0,0,100,0,0,0,1'));
+  assert.equal(w.effect, 'Physical damage (6x) to one enemy. Inflict paralyze (100%) on one enemy.'); assert.equal(w.target, 'ST');
+  w = EOB.skillWords(sk('Vital Evanescence', '4', '0,0,0,0,0,0,0,0', '2', '1', '24', '-25,-25,-25,-25,3,1'));
+  assert.equal(w.effect, 'Decrease ATK/DEF/MAG/SPR (25%) for 3 turns to all enemies.'); assert.equal(w.atk, '');
+  w = EOB.skillWords(sk('Placid Mind', '4', '0,0,0,0,0,0,0,0', '0', '3', '3', '10,10,10,10,999,1,1'));
+  assert.equal(w.effect, 'Increase ATK/DEF/MAG/SPR (10%) for 999 turns to caster (can not be removed).'); assert.equal(w.target, 'SELF');
+  assert.equal(EOB.skillWords(sk('Tentacle Jab', '1', '0,0,0,0,0,0,0,0', '1', '1', '9', '50,50,100')).effect, '50% HP damage to one enemy.');
+  // no attack type: the wiki's "Physical*", read as fixed (neither cover nor mitigation by type)
+  w = EOB.skillWords(sk('Draw Slash', '4', '0,0,0,0,0,0,0,0', '2@2', '1@1', '1@35', '0,0,0,0,0,0,100@50'));
+  assert.equal(w.effect, 'Physical* damage (1x) to all enemies. Inflict death (50%) on all enemies.'); assert.equal(w.atk, 'Fixed');
+  assert.equal(EOB.skillWords(sk('Nihility', '4', '0,0,0,0,0,0,0,0', '2', '1', '59', 'none')).effect, 'Remove all buffs from all enemies.');
+  assert.equal(EOB.skillWords(sk('Message', '4', '0,0,0,0,0,0,0,0', '0', '3', '138', '0')), null, 'an effect the builder has no use for');
+  // read by the same code as a wiki boss box: the needs follow
+  const b = W.bossOf({ name: 'Test', hp: '1000000', wind: '200', poison: 'null' }, [EOB.skillWords(sk('Gale', '1', '0,0,0,0,1,0,0,0', '2', '1', '1', '0,0,0,0,0,0,300'))], []);
+  assert.deepEqual(b.abil.els, { wind: 1 }); assert.equal(b.abil.aoe, 1); assert.equal(b.res.wind, 200); assert.deepEqual(b.abil.elW, { wind: [0, 3] });
+});
+await test('Exvius Offline events in the Team Builder: Abyss Hole - Floor 55 (no wiki page) has its boss and needs', async () => {
+  const ix = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/team-events.json'), 'utf8'));
+  const eo = Object.keys(ix.rows).filter(k => k.startsWith('eo-'));
+  assert.ok(eo.length > 100, `${eo.length} offline events`); assert.equal(ix.rows['eo-772'][1], 'EO');
+  const d = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/team-events/eo-772.json'), 'utf8'));
+  const a = d.groups[0].bosses[0];
+  assert.equal(a.name, 'Arlan Weld'); assert.equal(a.hp, 10000000); assert.equal(a.res.wind, 200); assert.equal(a.abil.eo, 1);
+  assert.ok(a.abil.n >= 10 && a.abil.dispel && a.abil.ails.includes('stop'));
+  assert.ok(d.groups[0].needs.some(n => n.k === 'avoid' && n.el === 'wind') && d.groups[0].needs.some(n => n.fam === 'mitig'));
+  assert.ok(d.missions.some(m => m.k === 'lb' && m.n === 4), 'Use 4 or more limit bursts');
+  // a wiki event is never one of these: no eo- key has a wiki page of its own
+  const off = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/offline/events.json'), 'utf8')).events;
+  for (const k of eo) assert.ok(!off.find(e => `eo-${e.area}` === k)?.key, `${k} has a wiki page`);
+});
 await test('gear: a tank takes resistance to the element the boss hits with', () => {
   const tank = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat'] }); tank.p.stats = [6000, 200, 150, 300, 100, 250];
   const f = fightW({}, { els: { fire: 3 } });

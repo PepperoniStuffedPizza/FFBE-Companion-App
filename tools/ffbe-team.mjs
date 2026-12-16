@@ -24,6 +24,7 @@ const readJson = async p => JSON.parse(await fs.readFile(p, 'utf8'));
 const writeJson = (p, o) => fs.writeFile(p, JSON.stringify(o));
 const exists = p => fs.access(p).then(() => true, () => false);
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+export const TE_ABOUT = 'Events whose wiki page has boss infoboxes or a Unit Bonus table, read by tools/ffbe-team.mjs; eo-<area>: events with no wiki page, from the offline app\'s game tables (tools/ffbe-eo-bosses.mjs).';
 
 const ELEMENTS = ['fire', 'ice', 'lightning', 'water', 'wind', 'earth', 'light', 'dark'];
 const AILMENTS = ['poison', 'blind', 'sleep', 'silence', 'paralyze', 'confuse', 'disease', 'petrify'];
@@ -643,8 +644,10 @@ export function usage(abilities, pattern) {
   out.top = [...by.values()].sort((a, b) => b.v - a.v).slice(0, 8).map(x => [x.k, x.where, x.name, +x.v.toFixed(2)]);
   return out;
 }
-function bossOf(box, abilities, pattern = [], form = '') {
-  const f = fields(box);
+// box: the wiki's Boss Infobox text, or its fields already read (name, race, level, hp, each element and ailment, other-res),
+// as tools/ffbe-eo-bosses.mjs gives them from the offline app's game tables
+export function bossOf(box, abilities, pattern = [], form = '') {
+  const f = typeof box === 'string' ? fields(box) : box;
   const res = {};
   for (const e of ELEMENTS) { const v = resNum(f[e]); if (v !== null) res[e] = v; }
   const ail = {};
@@ -714,7 +717,7 @@ function bossOf(box, abilities, pattern = [], form = '') {
 }
 
 // The needs a boss group asks of a team. Weights are what the auto-pick works with; min is the level a family should reach.
-function needsFor(bosses, bonus, hasClears = false) {
+export function needsFor(bosses, bonus, hasClears = false) {
   const N = [];
   const add = (n) => { const o = N.find(x => x.k === n.k && x.fam === n.fam && x.el === n.el); if (o) { o.w = Math.max(o.w, n.w); o.min = Math.max(o.min || 0, n.min || 0); if (n.why && !o.why.includes(n.why)) o.why += ` ${n.why}`; } else N.push(n); };
   const main = bosses[bosses.length - 1];
@@ -1008,7 +1011,7 @@ const hpOfBox = box => num(String(fields(box).hp || '').replace(/[^\d]/g, '')) |
 //   one school is barred; the app can't tell spell schools apart, so every spell is left out); spell: cast magic;
 //   has (ids, what): a unit with an ability ("Use Waterga") or a magic school ("Use white magic"); only (origin, co):
 //   units from one game; deal (el): damage of an element; cat / chain / esper / other: shown, not checked. "Complete the quest" and "No continues" are left out.
-function missionsOf(bat, M) {
+export function missionsOf(bat, M) {
   const out = [];
   for (const b of bat?.battles || []) for (const [t0] of b.missions || []) {
     const t = cleanWiki(t0).trim();
@@ -1042,7 +1045,7 @@ function missionsOf(bat, M) {
 }
 const cap = s => s[0].toUpperCase() + s.slice(1).toLowerCase();
 // for missions: ability and limit burst names -> unit ids, magic school -> units that can cast it, origin names
-async function missionIndex(uidx) {
+export async function missionIndex(uidx) {
   const skill = new Map(), school = {}, origins = new Map();
   const oi = uidx.fields.indexOf('origin');
   for (const [id, r] of Object.entries(uidx.rows)) {
@@ -1168,9 +1171,12 @@ async function buildEvents() {
   for (const f of await fs.readdir(path.join(DATA, 'battles'))) if (!battleKeys.has(f.replace(/\.json$/, ''))) await fs.unlink(path.join(DATA, 'battles', f));
   log(`battles: ${battleKeys.size} event pages with battles, strategy or clear teams (data/battles)`);
   // an event whose boss data went away leaves no stale file behind
+  // events built from the offline app's game tables (eo-<area>, tools/ffbe-eo-bosses.mjs build) are kept as they are
+  const old = await readJson(path.join(DATA, 'team-events.json')).catch(() => ({ rows: {} }));
+  for (const [k, r] of Object.entries(old.rows)) if (k.startsWith('eo-')) rows[k] = r;
   for (const f of await fs.readdir(path.join(DATA, 'team-events'))) if (!rows[f.replace(/\.json$/, '')]) await fs.unlink(path.join(DATA, 'team-events', f));
   await writeJson(path.join(DATA, 'team-events.json'), {
-    about: 'Events whose wiki page has boss infoboxes or a Unit Bonus table, read by tools/ffbe-team.mjs.',
+    about: TE_ABOUT,
     fields: ['title', 'server', 'start', 'banner', 'groups', 'bosses', 'bonus', 'weak', 'races', 'labels'], rows,
   });
   log(`events: ${Object.keys(rows).length} with boss data (${n.linked} via linked pages), ${n.boss} bosses: ${n.listed} with attacks on their page, ${n.borrowed} borrowed from another page, ${n.tips} read from the page's tips, ${n.none} with nothing on the wiki; ${n.pattern} with an attack pattern; ${n.bonus} with bonus units, ${n.clears} with clears`);
