@@ -1,8 +1,11 @@
 // items.js: the item / equipment / materia browser and the generic item page.
 // Data comes from tools/ffbe-items.mjs (index: data/items.json, detail: data/items/<key>.json).
 // Hand-written pages (data/curated/*.json) are merged in by the build and drawn on top.
-import { G, load, rows, h, img, rich, fmt, odds, store, cmp, endless } from './core.js';
-import { section, why, pill, mtag, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, notFound, remember, unitTile, filterSheet, getCard, plateArt, getGroup } from './views.js';
+import { G, load, rows, h, img, rich, fmt, odds, store, cmp, endless, onInput } from './core.js';
+import { section, why, pill, mtag, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, notFound, remember, unitTile, filterSheet, fxGroup, fxHints, fxLines, getCard, plateArt, getGroup } from './views.js';
+import { readTags, finder, knownTicks, strength, norm } from './itemfx.js';
+import { vcCount, DH_HINT } from './visioncards.js';
+import { nm, both } from './i18n.js';
 import { eventArt, eventIndex, shopIndex, bannerImg, shopCards, eventCards, artFor } from './events.js';
 import * as O from './offline.js';
 
@@ -36,80 +39,120 @@ const serverPill = s => (s === 'JP' ? pill('JP only', 'red', { title: 'Only rele
 /* =========================================================
    Browser: ~12k entries, filtered client-side, drawn in batches
    ========================================================= */
-const norm = s => s.toLowerCase().normalize('NFKD');
 const texts = new WeakMap(); // each item's name and type, normalised once rather than on every keystroke
-const textOf = r => { let t = texts.get(r); if (!t) texts.set(r, t = [norm(r.name), norm(r.type)]); return t; };
+const textOf = r => { let t = texts.get(r); if (!t) texts.set(r, t = norm(both(r.name, r.type, r.category))); return t; };
+let tagsP;
+const itemTags = () => (tagsP ??= load('data/item-tags.json').then(T => (T ? readTags(T) : null)));
+const FX_GROUPS = ['elres', 'ailres', 'killer', 'stat', 'gearstat', 'hand', 'el', 'fx', 'cast'];
+const isKind = (r, k) => !k || r.kind === k || (k === 'gear' && (r.kind === 'equip' || r.kind === 'materia')); // 'gear': all a unit can wear
 export async function itemsView() {
-  const { list } = await itemIndex();
+  const [{ list }, X] = await Promise.all([itemIndex(), itemTags()]);
   const off = O.isOffline(), reach = off ? await O.offlineReach() : null;
-  const st = Object.assign({ kind: null, cat: null, server: null, has: null, eo: null, q: '', sort: 'name' }, store.get('items.filter', {}));
+  const st = Object.assign({ kind: null, cat: null, type: null, server: null, has: null, eo: null, q: '', sort: 'auto' }, store.get('items.filter', {}));
+  if (!['auto', 'name', 'cat'].includes(st.sort)) st.sort = 'auto';
+  knownTicks(X, st, FX_GROUPS);
   const EO = { yes: 'Offline shop, summon or reward', no: 'No offline-only source' };
   const grid = h('div.igrid');
   const count = h('p.status-line', { role: 'status' });
   const sentinel = h('div.sentinel', { 'aria-hidden': 'true' });
-  let shown = [], drawn = 0;
+  let shown = [], drawn = 0, showIds = [];
   const BATCH = 96;
 
   const save = () => store.set('items.filter', st);
   const HAS = { x: 'Exchangeable', c: 'Shop currency', v: 'From events', r: 'Known drop rate', q: 'Quest reward', k: 'Craftable', t: 'Trust reward', w: 'Wiki sources' };
 
   const apply = () => {
-    const q = norm(st.q.trim());
-    shown = list.filter(r => (!st.kind || r.kind === st.kind) && (!st.cat || r.category === st.cat) && (!st.server || r.server === st.server)
-      && (!st.has || r.flags.includes(st.has)) && (!off || !st.eo || reach.items.has(r.key) === (st.eo === 'yes')) && (!q || textOf(r).some(t => t.includes(q))));
+    const F = finder(X, st, FX_GROUPS), hits = new Map(); // the effects ticked (an item must have every one) and the search
+    shown = list.filter(r => {
+      if (!isKind(r, st.kind) || (st.cat && r.category !== st.cat) || (st.type && r.type !== st.type) || (st.server && r.server !== st.server) || (st.has && !r.flags.includes(st.has))) return false;
+      if (off && st.eo && reach.items.has(r.key) !== (st.eo === 'yes')) return false;
+      if (!F.on) return true;
+      const m = F.test(r.key, textOf(r)); if (m) hits.set(r, m);
+      return !!m;
+    });
     const gl = (a, b) => (a.server === b.server ? 0 : a.server === 'GL' ? -1 : 1); // Global entries first: they have English names
-    shown.sort(st.sort === 'cat' ? (a, b) => gl(a, b) || cmp(a.category, b.category) || cmp(a.name, b.name) : (a, b) => gl(a, b) || cmp(a.name, b.name));
-    grid.replaceChildren();
+    const byFx = [...hits.values()].some(m => m.ids.length);
+    showIds = r => hits.get(r)?.ids || [];
+    if (st.sort === 'auto' && byFx) { // a name that has the words first, then the strongest effect
+      const w = new Map(shown.map(r => [r, [hits.get(r)?.name ? 1 : 0, strength(X, r.key, showIds(r))]]));
+      shown.sort((a, b) => w.get(b)[0] - w.get(a)[0] || w.get(b)[1] - w.get(a)[1] || gl(a, b) || cmp(a.name, b.name));
+    } else shown.sort(st.sort === 'cat' ? (a, b) => gl(a, b) || cmp(a.category, b.category) || cmp(a.name, b.name) : (a, b) => gl(a, b) || cmp(a.name, b.name));
+    const was = grid.offsetHeight; grid.replaceChildren();
     drawn = 0;
-    more(); recheck();
+    more();
+    while (drawn < shown.length && grid.offsetHeight < was && drawn < BATCH * 4) more(); // as tall as before in one step: no jump (2026-12-18)
+    recheck(); drawTabs(); fxHints(hints, X, st, picked); drawCards(byFx);
     // what is on shows as removable chips under the bar (filterSheet), so the count line just counts
-    count.replaceChildren(...[`${fmt.num(shown.length)} of ${fmt.num(list.length)}`, st.q ? h('span.dim', ` · matching "${st.q}"`) : null].filter(Boolean));
+    count.replaceChildren(...[`${fmt.num(shown.length)} of ${fmt.num(list.length)}`, st.q ? h('span.dim', ` · matching "${st.q}"`) : null, byFx && st.sort === 'auto' ? h('span.dim', ' · strongest effect first') : null].filter(Boolean));
     if (!shown.length) grid.append(h('div.empty', h('p', 'Nothing matches these filters.'), h('p.dim', 'Clear a filter or try a shorter search.')));
   };
   const more = () => {
     const next = shown.slice(drawn, drawn + BATCH);
     drawn += next.length;
-    grid.append(...next.map(r => h('a.itile', { href: `#/item/${r.key}`, 'data-tone': CAT_TONE[r.category] || 'steel' },
-      itemIcon(r, 44),
-      h('span.itile-n', r.name),
-      h('span.itile-m', r.category, r.server === 'JP' ? h('b.jp', ' JP') : null, off && reach.items.has(r.key) ? h('b.eo', ' EO') : null))));
+    grid.append(...next.map(r => {
+      return h('a.itile', { href: `#/item/${r.key}`, 'data-tone': CAT_TONE[r.category] || 'steel' },
+        itemIcon(r, 44),
+        h('span.itile-n', nm(r.name)),
+        h('span.itile-m', r.kind === 'equip' || r.type === 'Unique materia' ? r.type : r.category, r.server === 'JP' ? h('b.jp', ' JP') : null, off && reach.items.has(r.key) ? h('b.eo', ' EO') : null),
+        fxLines(X, r.key, showIds(r)));
+    }));
   };
   const recheck = endless(sentinel, () => drawn < shown.length && (more(), true));
 
+  /* ---------- buttons: the kinds, then the categories of the chosen kind (owner, 2026-12-18) ---------- */
   const counts = key => list.reduce((m, r) => (m[r[key]] = (m[r[key]] || 0) + 1, m), {});
-  const catsFor = kind => [...new Set(list.filter(r => !kind || r.kind === kind).map(r => r.category))].sort();
-  const kindCounts = counts('kind');
+  const kindCounts = counts('kind'), catCounts = counts('category'), KIND_IC = cfg().kindIcons || {};
+  const CAT_WORD = { Weapon: 'Weapons', Accessory: 'Accessories', Consumable: 'Consumables', 'Summon ticket': 'Summon tickets', 'Coin & token': 'Coins & tokens', Ticket: 'Other tickets', Key: 'Keys', 'Awakening material': 'Awakening materials', 'Crafting material': 'Crafting materials' };
+  const catsFor = kind => [...new Set(list.filter(r => isKind(r, kind)).map(r => r.category))].sort((x, y) => catCounts[y] - catCounts[x]);
+  const typesFor = () => [...new Set(list.filter(r => r.kind === 'equip' && (!st.cat || r.category === st.cat)).map(r => r.type))].sort();
+  const tabs = h('div.itabs', { role: 'group', 'aria-label': 'Kind' }), subs = h('div.fg-chips.isubs', { role: 'group', 'aria-label': 'Category' }), hints = h('div.ihints');
+  const pickKind = k => { st.kind = k; st.cat = null; st.type = null; save(); apply(); fp.sync(); };
+  const drawTabs = () => {
+    tabs.replaceChildren(...[[null, 'All', list.length, null], ['gear', 'Equippable', (kindCounts.equip || 0) + (kindCounts.materia || 0), null], ...Object.entries(KIND_LABEL).filter(([k]) => kindCounts[k]).map(([k, l]) => [k, l, kindCounts[k], KIND_IC[k]])].map(([k, l, n, pic]) =>
+      h('button.itab', { type: 'button', 'aria-pressed': String((st.kind || null) === k), onclick() { pickKind(k); } }, pic ? img(pic, '', { w: 28, h: 28 }) : null, h('b', l), h('span', fmt.num(n)))));
+    const cats = st.kind ? catsFor(st.kind) : [];
+    subs.hidden = cats.length < 2;
+    subs.replaceChildren(...(cats.length < 2 ? [] : [[null, 'All'], ...cats.map(c => [c, CAT_WORD[c] || c])].map(([c, l]) => h('button.chip', { type: 'button', 'aria-pressed': String((st.cat || null) === c), onclick() { st.cat = c; if (st.type && !typesFor().includes(st.type)) st.type = null; save(); apply(); fp.sync(); } }, l))));
+  };
+  const picked = () => { input.value = st.q; save(); apply(); fp.sync(); };
+  // vision cards are worn too, but have their own page: how many do the same (a reader's request, 2026-12-19)
+  const cards = h('p.vc-also', { hidden: true }); let cardsRun = 0;
+  const drawCards = async byFx => {
+    const run = ++cardsRun, n = byFx && (!st.kind || st.kind === 'gear') ? await vcCount(st) : 0;
+    if (run !== cardsRun) return;
+    cards.hidden = !n;
+    cards.replaceChildren(...(n ? [h('a', { href: '#/visioncards', onclick() { store.set('vc.filter', { q: st.q, ...Object.fromEntries(FX_GROUPS.map(g => [g, st[g] || null])) }); } }, `${fmt.num(n)} vision card${n === 1 ? ' does' : 's do'} this too ›`)] : []));
+  };
+
   const fp = filterSheet([
-    { title: 'Item', groups: [
-    { key: 'kind', label: 'Kind', opts: () => Object.keys(KIND_LABEL).filter(k => kindCounts[k]).map(k => [k, `${KIND_LABEL[k]} ${fmt.compact(kindCounts[k])}`]) },
-    { key: 'cat', label: 'Category', opts: () => catsFor(st.kind).map(c => [c, c]) }] },
+    { title: 'What it does', groups: [
+    fxGroup(X, 'elres', 'Element resistance', 'Tick several to find pieces that have all of them.'),
+    fxGroup(X, 'gearstat', 'Doublehand & dual wield', DH_HINT), fxGroup(X, 'ailres', 'Status resistance'), fxGroup(X, 'killer', 'Killers', 'More damage to one kind of enemy.'), fxGroup(X, 'stat', 'Stat bonus'),
+    fxGroup(X, 'el', 'Weapon element'), fxGroup(X, 'fx', 'Passive effects'), fxGroup(X, 'cast', 'Abilities it gives')] },
+    { title: 'Item', groups: [X ? { key: 'hand', label: 'One- or two-handed', hint: 'How many hands the weapon takes.', opts: () => X.tags.filter(t => t.g === 'hand' && t.count).map(t => [t.label, t.label, null, t.count]) } : null, { key: 'type', label: 'Equipment type', opts: () => (!st.kind || st.kind === 'equip' || st.kind === 'gear' ? typesFor().map(t => [t, t]) : []) }] },
     { title: 'Where it comes from', groups: [
     { key: 'server', label: 'Server', opts: () => [['GL', 'Global'], ['JP', 'JP only']] },
     { key: 'has', label: 'Has', opts: () => Object.entries(HAS) },
     off ? { key: 'eo', label: 'In Exvius Offline', opts: () => Object.entries(EO) } : null] },
-  ], st, key => {
-    // a category belongs to a kind: changing the kind drops a category that kind doesn't have
-    if (key === 'kind' && st.cat && !catsFor(st.kind).includes(st.cat)) st.cat = null;
-    save(); apply();
-  }, () => shown.length, { noun: 'items' });
+  ], st, () => { save(); apply(); }, () => shown.length, { noun: 'items' });
 
-  const input = h('input.search-in.local', { type: 'search', placeholder: 'Filter by name or type', 'aria-label': 'Filter items', value: st.q, enterkeyhint: 'search' });
+  const input = h('input.search-in.local', { type: 'search', placeholder: 'Name, type or effect: fire resistance, two-handed sword, true dual wield…', 'aria-label': 'Search items by name, type or effect', value: st.q, enterkeyhint: 'search' });
   input.value = st.q;
-  let t;
-  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { st.q = input.value; save(); apply(); }, 120); });
+  onInput(input, () => { st.q = input.value; save(); apply(); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
   const sort = h('select.sel', { 'aria-label': 'Sort', onchange(e) { st.sort = e.target.value; save(); apply(); } },
-    h('option', { value: 'name' }, 'Name A–Z'), h('option', { value: 'cat' }, 'Category'));
+    h('option', { value: 'auto' }, 'Best match'), h('option', { value: 'name' }, 'Name A–Z'), h('option', { value: 'cat' }, 'Category'));
   sort.value = st.sort;
 
   apply();
 
   return h('div.page',
     h('h1.page-title', 'Items, equipment & materia'),
-    why(off ? 'Every item, with how to get it in Exvius Offline: its shops, summons, explorations, treasure chests, Clash of Wills, login rewards, and the quests and Vortex events it keeps. EO marks items with an offline shop, summon or reward.' : 'Every item in the Global and Japanese game data. Tap one for where to get it, the exchange prices, quest rewards, crafting, and any drop rate that was actually published.'),
+    why(off ? 'Every item, with how to get it in Exvius Offline. EO marks items with an offline shop, summon or reward. Search by name, or by what an item does.' : 'Every item in the Global and Japanese game data, with where to get it. Search by name, or by what an item does.'),
+    tabs, subs,
     h('div.fbar.fs-bar', input, fp.button, sort),
-    fp.bar, count, grid, sentinel,
-    h('p.fine', 'From the aEnigmatic/ffbe (Global) and ffbe-jp (Japan) datamines plus the FFBE Wiki.'));
+    hints, fp.bar, count, cards, grid, sentinel,
+    h('p.fine', 'From the aEnigmatic/ffbe (Global) and ffbe-jp (Japan) datamines plus the FFBE Wiki. Effects are read from each item\'s own text, with the amounts added up.'));
 }
 
 /* =========================================================

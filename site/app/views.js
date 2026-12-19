@@ -1,11 +1,13 @@
 // views.js: page builders. They read labels, rarities, methods and rates from
 // game.json, so the same views serve any gacha game dropped into games/<id>/.
-import { G, load, rows, h, img, rich, fmt, odds, bannerRates, store, toast, edgeFade, search, appVersion } from './core.js';
+import { G, load, rows, h, img, rich, fmt, odds, bannerRates, store, cmp, toast, edgeFade, search, appVersion } from './core.js';
+import { suggest, amount, shownFx, ONE } from './itemfx.js';
 import { itemIcon } from './items.js';
 import * as O from './offline.js';
 import { boxButton } from './box.js';
 import { animatedSprite, unitIndex } from './units.js';
 import { packEntries, unpackEntries } from './search-index.js';
+import { nm, tr } from './i18n.js';
 
 /* =========================================================
    Shared pieces
@@ -247,29 +249,99 @@ export async function homeView() {
   return h('div.page.home', hero, status, mine, start); // the pages are in the side bar (bottom bar on phones), not repeated here
 }
 
+let comboN = 0;
+export function combo(input, list, { fill, onEnter, delay = 100 }) {
+  const id = list.id ||= `sg-${++comboN}`;
+  Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id }).forEach(([k, v]) => input.setAttribute(k, v));
+  list.setAttribute('role', 'listbox');
+  let opts = [], act = -1, t, seq = 0;
+  const vv = window.visualViewport;
+  const fit = () => {
+    if (list.hidden) return;
+    const r = input.getBoundingClientRect(), bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+    list.style.setProperty('--sg-top', `${Math.round(r.bottom + 6)}px`);
+    list.style.maxHeight = `${Math.max(150, Math.min(560, Math.floor(bottom - r.bottom - 18)))}px`;
+  };
+  const mark = i => {
+    opts[act]?.classList.remove('act');
+    act = i;
+    const o = opts[act];
+    if (o) { o.classList.add('act'); input.setAttribute('aria-activedescendant', o.id); o.scrollIntoView({ block: 'nearest' }); }
+    else input.removeAttribute('aria-activedescendant');
+  };
+  const close = () => { if (list.hidden) return; list.hidden = true; input.setAttribute('aria-expanded', 'false'); mark(-1); };
+  const open = () => { list.hidden = false; input.setAttribute('aria-expanded', 'true'); fit(); };
+  const run = async () => {
+    const n = ++seq, q = input.value.trim();
+    const nodes = q ? await fill(q) : [];
+    if (n !== seq) return; // a later keystroke already answered
+    list.replaceChildren(...nodes);
+    list.scrollTop = 0;
+    opts = [...list.querySelectorAll('[role=option]')];
+    opts.forEach((o, i) => (o.id ||= `${id}-o${i}`));
+    act = -1; input.removeAttribute('aria-activedescendant');
+    if (opts.length && document.activeElement === input) open(); else close();
+  };
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, delay); });
+  input.addEventListener('focus', () => { if (opts.length && input.value.trim()) open(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!opts.length) return;
+      e.preventDefault();
+      if (list.hidden) open();
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      mark(act < 0 ? (d > 0 ? 0 : opts.length - 1) : (act + d + opts.length) % opts.length);
+    } else if (e.key === 'Enter') {
+      if (act >= 0 && !list.hidden) { e.preventDefault(); opts[act].click(); close(); }
+      else if (onEnter) { e.preventDefault(); close(); onEnter(input.value); }
+    } else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); close(); }
+  });
+  // a mouse press on the list keeps the focus in the box (a touch moves no focus until it is a tap)
+  list.addEventListener('mousedown', e => e.preventDefault());
+  list.addEventListener('click', e => { if (e.target.closest('[role=option]')) setTimeout(close); });
+  // page-wide listeners go away with the box (a page's own box is made again on every visit)
+  let seen = false; // made before it is put on the page: only a box that was on the page and left it lets go
+  const ac = new AbortController(), live = fn => e => { if (input.isConnected) { seen = true; fn(e); } else if (seen) ac.abort(); };
+  const on = { signal: ac.signal };
+  document.addEventListener('pointerdown', live(e => { if (!list.hidden && !list.contains(e.target) && e.target !== input) close(); }), on);
+  addEventListener('hashchange', live(close), on);
+  addEventListener('resize', live(fit), on);
+  vv?.addEventListener('resize', live(fit), on);
+  vv?.addEventListener('scroll', live(fit), on);
+  return { close, refresh: run };
+}
+
+const PLURAL = { Unit: 'Units', 'Vision Card': 'Vision Cards', Esper: 'Espers', Guide: 'Handbook guides', Item: 'Items', Banner: 'Banners', Event: 'Events', Quest: 'Quests' };
+const SG_CAP = { Unit: 40 }; // per kind in the suggestions; every unit of a name family fits (Rain has 21), the rest 8 each
+
 /* ---------- search box (home + header) ---------- */
 export function searchBox(where, value = '') {
   const input = h('input.search-in', { type: 'search', placeholder: 'Search units, items, vision cards, espers, events', 'aria-label': 'Search', enterkeyhint: 'search', autocomplete: 'off' });
   input.value = value;
-  const list = h('ul.suggest', { role: 'listbox', hidden: true });
-  let t;
-  input.addEventListener('input', () => {
-    clearTimeout(t);
-    t = setTimeout(async () => {
-      const res = search(await searchEntries(), input.value).slice(0, 6);
-      list.replaceChildren(...res.map(r => h('li', h('a', { href: r.entry.route, role: 'option' },
-        r.entry.icon ? img(r.entry.icon, '', { w: 28, h: 28 }) : null, h('span', r.entry.name), h('span.kind', r.entry.type)))));
-      list.hidden = !res.length || !input.value.trim();
-    }, 100);
+  const list = h('div.suggest', { hidden: true, 'aria-label': 'Suggestions' });
+  const go = q => { if (q.trim()) { location.hash = `#/search?q=${encodeURIComponent(q.trim())}`; input.blur(); } };
+  combo(input, list, {
+    onEnter: go,
+    async fill(q) {
+      const res = search(await searchEntries(), q);
+      if (!res.length) return [h('p.sg-none', 'Nothing matched. ', h('span.dim', 'Small typos are fine.'))];
+      // kinds in the order of their best result (search ranks units first on a tie), each with its count
+      const groups = new Map();
+      res.forEach(r => (groups.get(r.entry.type) || groups.set(r.entry.type, []).get(r.entry.type)).push(r));
+      let gi = 0;
+      return [...[...groups].map(([type, all]) => {
+        const hid = `${list.id}-g${gi++}`, shown = all.slice(0, SG_CAP[type] || 8);
+        return h('div.sg-g', { role: 'group', 'aria-labelledby': hid },
+          h('div.sg-h', { id: hid }, PLURAL[type] || type, h('span.count', all.length)),
+          shown.map(r => h('a.sg-o', { href: r.entry.route, role: 'option' },
+            r.entry.icon ? img(r.entry.icon, '', { w: 28, h: 28 }) : h('span.sg-ph'),
+            h('span.sg-n', nm(r.entry.name), r.entry.category ? h('span.sg-d', r.entry.category) : null))));
+      }), h('a.sg-all', { href: `#/search?q=${encodeURIComponent(q)}`, role: 'option' }, `See all ${res.length} result${res.length === 1 ? '' : 's'}`)];
+    },
   });
-  input.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { location.hash = `#/search?q=${encodeURIComponent(input.value)}`; input.blur(); list.hidden = true; }
-    if (e.key === 'Escape') { list.hidden = true; }
-  });
-  input.addEventListener('blur', () => setTimeout(() => (list.hidden = true), 150));
   // a narrow box (the header on a phone in portrait) says just "Search", so the word is never cut off
   const LONG = input.placeholder;
-  new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w) input.placeholder = w < 230 ? 'Search' : LONG; }).observe(input);
+  new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w) input.placeholder = w < 230 ? tr('Search') : LONG; }).observe(input);
   return h('div.search', { 'data-where': where }, input, list);
 }
 
@@ -292,11 +364,19 @@ export async function searchView(q) {
     searchBox('page', q),
     h('p.status-line', { role: 'status' }, `${res.length} result${res.length === 1 ? '' : 's'} for "${q}"`,
       typo ? h('span.dim', ` (read as "${typo.readAs}")`) : null),
-    res.length ? Object.entries(groups).map(([type, list]) => h('div.sgroup',
-      h('h2.ghead', type, h('span.count', list.length)),
-      h('ul.rowlist', list.map(r => h('li', h('a.row', { href: r.entry.route },
-        r.entry.icon ? img(r.entry.icon, '', { w: 40, h: 40 }) : h('span.row-ph'), h('span.row-t', r.entry.name), h('span.kind', type)))))))
-      : h('div.empty', h('p', 'Nothing matched.'), h('p.dim', 'Search covers unit, item, banner and event names, roles, elements and tags. Small typos are fine.'),
+    // a link per kind on top; each kind shows its first 24 and the rest on request (2026-12-17: "ra" has 1,461)
+    res.length > 1 && Object.keys(groups).length > 1 ? h('nav.sg-jump', { 'aria-label': 'Kinds' }, Object.entries(groups).map(([type, list]) =>
+      h('a.try-chip', { href: `#sg-${type.replace(/\s/g, '-')}`, onclick(e) { e.preventDefault(); document.getElementById(`sg-${type.replace(/\s/g, '-')}`)?.scrollIntoView({ block: 'start' }); } },
+        `${PLURAL[type] || type} ${list.length}`))) : null,
+    res.length ? Object.entries(groups).map(([type, list]) => {
+      const row = r => h('li', h('a.row', { href: r.entry.route },
+        r.entry.icon ? img(r.entry.icon, '', { w: 40, h: 40 }) : h('span.row-ph'),
+        h('span.row-t', nm(r.entry.name), r.entry.category ? h('span.sg-d', r.entry.category) : null), h('span.kind', type)));
+      const ul = h('ul.rowlist', list.slice(0, 24).map(row));
+      const more = list.length > 24 ? h('button.btn.sm.sg-more', { type: 'button', onclick() { ul.append(...list.slice(24).map(row)); more.remove(); } }, `Show all ${list.length}`) : null;
+      return h('div.sgroup', { id: `sg-${type.replace(/\s/g, '-')}` }, h('h2.ghead', PLURAL[type] || type, h('span.count', list.length)), ul, more);
+    })
+      : h('div.empty', h('p', 'Nothing matched.'), h('p.dim', 'Search covers the names of units, vision cards, espers, items, events, quests and banners, nicknames, Japanese names, Limit Bursts, roles, elements and tags. Small typos are fine.'),
         h('p', h('a.btn.sm', { href: '#/units' }, 'Browse units'), ' ', h('a.btn.sm', { href: '#/items' }, 'Browse items'))));
 }
 
@@ -575,6 +655,24 @@ function remember(key) {
   store.set('recent', [key, ...r].slice(0, 12));
 }
 
+/* ---------- by effect: shared by the Items, Skills and Vision Cards pages (data and search: itemfx.js; from the other
+   version of the companion, v1.1.2) ---------- */
+const fxGroup = (X, g, label, hint) => (X ? { key: g, label, multi: true, hint, opts: () => { const l = X.tags.filter(t => t.g === g && t.count); return (g === 'fx' || g === 'cast' ? l.sort((x, y) => cmp(x.label, y.label)) : l).map(t => [t.label, t.label, null, t.count]); } } : null);
+function fxHints(box, X, st, pick) {
+  const s = X && st.q ? suggest(X, st.q).filter(t => !(st[t.g] || []).includes?.(t.label)) : [];
+  box.hidden = !s.length;
+  box.replaceChildren(...(s.length ? [h('span.ihints-l', 'Filter by effect:'), ...s.map(t => h('button.chip', { type: 'button', onclick() { st[t.g] = ONE.has(t.g) ? t.label : [...(st[t.g] || []), t.label]; st.q = ''; pick(); } }, `+ ${t.label}`, h('span.dim', ` ${fmt.num(t.count)}`)))] : []));
+}
+const fxLines = (X, key, ids, cls = 'span.itile-fx') => { const own = X?.by.get(key), l = own ? shownFx(X, own, ids).slice(0, 4) : []; return l.length ? h(cls, l.map(id => h('span', X.tags[id].label, ' ', h('b', amount(X.tags[id], own.get(id)))))) : null; };
+/* what kind of hit an ability is: physical red, magic blue, hybrid green, a spell's school in place of "Magic", its elements */
+const HIT = { Physical: ['red', 'Deals physical damage (from ATK)'], Magic: ['blue', 'Deals magic damage (from MAG)'], Hybrid: ['green', 'Deals hybrid damage: half physical, half magic'], Evoke: ['gold', 'Deals evoke damage (from MAG and SPR)'] };
+const SCHOOL = { White: 'white', Black: 'black', Green: 'green', Blue: 'blue' };
+export const typePill = (sk, tone) => (sk.school ? pill(`${sk.school} Magic`, SCHOOL[sk.school] || 'violet', { title: `${sk.school} magic spell` }) : pill(sk.type, tone));
+export const hitTags = sk => [
+  sk.atk && HIT[sk.atk] ? pill(`${sk.atk} damage`, HIT[sk.atk][0], { title: HIT[sk.atk][1] }) : null,
+  ...(sk.el || []).map(e => pill(e, 'steel', { icon: G.cfg?.elements?.find(x => x.label === e || x.id === String(e).toLowerCase())?.icon, title: `${e} element` })),
+];
+
 /* ---------- filter sheet: a Filters button, a row of the active filters, and a sheet of folding groups ----------
    Cleaner than a wall of chips: the page shows only the search box, a Filters button with a count, and what is
    active (each removable). The sheet (bottom sheet on phones, side drawer on wide screens) lists the groups under a
@@ -592,8 +690,12 @@ function filterSheet(sectionsIn, st, onChange, total, o = {}) {
   for (const s of sections) s.groups = s.groups.filter(g => !g.inline);
   const groups = sections.flatMap(s => s.groups);
   const noun = o.noun || 'results';
-  const textOf = g => { const v = st[g.key]; return v == null || v === '' ? null : ((g.opts().find(x => x[0] === v) || [, v])[1]); };
-  const activeCount = () => groups.filter(g => textOf(g) != null).length;
+  // a group with `multi: true` takes several choices at once (st[key] is a list, each its own chip; the effect filters)
+  const nameOf = (g, v) => (g.opts().find(x => x[0] === v) || [, v])[1];
+  const chosen = g => { const v = st[g.key]; return g.multi ? (Array.isArray(v) ? v : []) : v == null || v === '' ? [] : [v]; };
+  const textOf = g => { const l = chosen(g); return l.length ? l.map(v => nameOf(g, v)).join(', ') : null; };
+  const activeCount = () => groups.reduce((n, g) => n + chosen(g).length, 0);
+  const take = (g, v) => { st[g.key] = g.multi && chosen(g).length > 1 ? chosen(g).filter(x => x !== v) : null; changed(g.key); };
   const badge = h('span.fs-badge');
   const button = h('button.btn.sm.fs-btn', { type: 'button', 'aria-haspopup': 'dialog', onclick: () => open() },
     h('span.fs-ic', { 'aria-hidden': 'true' }), 'Filters', badge);
@@ -616,8 +718,8 @@ function filterSheet(sectionsIn, st, onChange, total, o = {}) {
     badge.hidden = !n;
     button.setAttribute('aria-label', n ? `Filters, ${n} on` : 'Filters');
     // (replaceChildren prints null as text, so the optional Clear all is added only when it exists)
-    bar.replaceChildren(...groups.filter(g => textOf(g) != null).map(g => h('button.chip.fs-on', { type: 'button', 'aria-label': `Remove ${g.label}: ${textOf(g)}`, onclick() { st[g.key] = null; changed(g.key); } },
-      h('span.fs-on-l', g.label), textOf(g), h('span.fs-x', { 'aria-hidden': 'true' }, '×'))),
+    bar.replaceChildren(...groups.flatMap(g => chosen(g).map(v => h('button.chip.fs-on', { type: 'button', 'aria-label': `Remove ${g.label}: ${nameOf(g, v)}`, onclick() { take(g, v); } },
+      h('span.fs-on-l', g.label), nameOf(g, v), h('span.fs-x', { 'aria-hidden': 'true' }, '×')))),
       ...(n > 1 ? [h('button.linkbtn', { type: 'button', onclick: clearAll }, 'Clear all')] : []));
     bar.hidden = !n;
     if (dlg?.open) drawSheet();
@@ -632,9 +734,12 @@ function filterSheet(sectionsIn, st, onChange, total, o = {}) {
     const drawChips = () => {
       if (find) findText.set(g.key, find.value);
       const q = (find?.value || '').trim().toLowerCase();
-      chips.replaceChildren(...opts.filter(([v, t]) => !q || String(t).toLowerCase().includes(q) || v === cur).map(([v, t, ic]) => h('button.chip', { type: 'button', 'aria-pressed': String(cur === v), onclick() {
-        st[g.key] = cur === v ? null : v; changed(g.key);
-      } }, ic ? img(ic, '', { w: 20, h: 20 }) : null, t)));
+      const on = v => chosen(g).includes(v);
+      chips.replaceChildren(...opts.filter(([v, t]) => !q || String(t).toLowerCase().includes(q) || on(v)).map(([v, t, ic, n]) => h('button.chip', { type: 'button', 'aria-pressed': String(on(v)), onclick() {
+        if (g.multi) st[g.key] = on(v) ? (chosen(g).length > 1 ? chosen(g).filter(x => x !== v) : null) : [...chosen(g), v];
+        else st[g.key] = cur === v ? null : v;
+        changed(g.key);
+      } }, ic ? img(ic, '', { w: 20, h: 20 }) : null, t, n != null ? h('span.dim', ` ${fmt.num(n)}`) : null)));
       if (!chips.children.length) chips.append(h('p.dim.small', 'Nothing matches.'));
     };
     find?.addEventListener('input', drawChips);
@@ -728,4 +833,4 @@ function getGroup(title, cards, n = 6, noun = 'more') {
   return list.length ? h('div.htg-grp.htg-cards', title ? h('h3.sub.htg-h', title) : null, h('ul.gets', fold(list, n, noun))) : null;
 }
 
-export { section, why, pill, mtag, inferred, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, remember, unitTile, oddsCalc, statsBlock, filterSheet, getCard, plateArt, getGroup, secPair };
+export { section, why, pill, mtag, inferred, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, remember, unitTile, oddsCalc, statsBlock, filterSheet, fxGroup, fxHints, fxLines, getCard, plateArt, getGroup, secPair };

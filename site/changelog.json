@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.50",
+    "date": "2026-12-19",
+    "changes": [
+      "Vision Cards: filter and sort by what a card does: element and status resistances, killers, Limit Burst damage, True Dual Wield and True Doublehand, stat bonuses and more. Tick several effects to find cards that have all of them; each card shows the effects you searched for, strongest first. The search box also takes effects (\"fire resistance\", \"LB damage\").",
+      "Items: the same effect filters, plus one- or two-handed weapons, True Doublehand and True Dual Wield, found by the words players use (\"2h\", \"tdw\"). Kind buttons on top (Equippable, Items, Equipment, Materia) and a link to the vision cards that do the same.",
+      "Search: finds units by their nicknames (\"WoL\", \"CG Lasswell\") and Japanese names, by their ability and Limit Burst names, and finds quests and their events. Suggestions are grouped by kind.",
+      "Skills: a new page with every ability, spell, passive, Limit Burst, latent ability and leader skill, and who has it: units (with the star and level they learn it), equipment, materia, espers and vision cards. Filter by what a skill does.",
+      "Tier List: every unit from S to F, from its kit (damage, tank, healer, support) or from the community lists, filtered like the Units list. Open it from the Tier list button on the Units page.",
+      "Team Builder: quest party rules from the game itself, such as \"only FFVII units\", \"★3 starters\", \"no two of the same unit\", and the units and vision cards Dark Visions Abyss bars. Auto-pick keeps to the rule, the unit picker marks who can't join, and the fight shows the rule and anything the party breaks. Quests with a rule and no boss data have their own entries in the picker (66).",
+      "Team Builder: the event picker now has every Exvius Offline event the wiki has no boss data for (431, up from 170), with bosses and skills from the game's tables where it has them."
+    ]
+  },
+  {
     "version": "1.0.49",
     "date": "2026-12-16",
     "changes": [

@@ -14,7 +14,9 @@ import * as SV from './save.js';
 
 const routes = {
   '': V.homeView, home: V.homeView,
-  units: U.unitsView, unit: (id, q) => U.unitView(id, q), // eo-<id>: a unit only Exvius Offline has
+  units: U.unitsView, tiers: (id, q) => import('./tiers.js').then(m => m.tiersView(id, q)), // the Tier List, opened from the Units page
+  skills: () => import('./skills.js').then(m => m.skillsView()), skill: name => import('./skills.js').then(m => m.skillView(name)), // every skill and who has it
+  unit: (id, q) => U.unitView(id, q), // eo-<id>: a unit only Exvius Offline has
   items: I.itemsView, item: id => (String(id).startsWith('eo-') ? O.eoItemView(id.slice(3)) : I.itemView(id)), // eo-: an item only Exvius Offline has
   banners: () => (O.isOffline() ? O.bannersView() : U.bannersView()),
   banner: id => (id.startsWith('eo-') ? O.bannerView(id.slice(3)) : U.bannerView(id)),
@@ -22,7 +24,7 @@ const routes = {
   visioncards: VC.vcsView, vc: VC.vcView, espers: ES.espersView, esper: ES.esperView, box: BX.boxView, team: TM.teamView, expeditions: EX.expeditionsView, account: SV.campaignView, campaign: SV.campaignView, // Campaign was renamed Account; old links still work
 };
 // which nav tab lights up for each route
-const tabOf = { '': 'home', home: 'home', unit: 'units', units: 'units', item: 'items', items: 'items', event: 'events', events: 'events', shop: 'shops', shops: 'shops', banner: 'banners', banners: 'banners', about: 'about', search: 'home', vc: 'visioncards', visioncards: 'visioncards', esper: 'espers', espers: 'espers', box: 'box', team: 'team', expeditions: 'expeditions', campaign: 'account', account: 'account' };
+const tabOf = { '': 'home', home: 'home', unit: 'units', units: 'units', tiers: 'units', item: 'items', items: 'items', skill: 'skills', skills: 'skills', event: 'events', events: 'events', shop: 'shops', shops: 'shops', banner: 'banners', banners: 'banners', about: 'about', search: 'home', vc: 'visioncards', visioncards: 'visioncards', esper: 'espers', espers: 'espers', box: 'box', team: 'team', expeditions: 'expeditions', campaign: 'account', account: 'account' };
 
 const NS = 'http://www.w3.org/2000/svg';
 function glyph(name) {

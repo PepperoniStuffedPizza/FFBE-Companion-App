@@ -193,66 +193,8 @@ export function bannerRates(banner, model) {
   });
 }
 
-/* ---------- search: typo-tolerant ---------- */
-// Optimal string alignment distance (Levenshtein + adjacent swaps).
-export function osa(a, b) {
-  const m = a.length, n = b.length;
-  if (Math.abs(m - n) > 2) return 9;
-  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
-  for (let j = 1; j <= n; j++) d[0][j] = j;
-  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
-    const c = a[i - 1] === b[j - 1] ? 0 : 1;
-    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
-    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-  }
-  return d[m][n];
-}
-const allowance = w => (w.length <= 3 ? 0 : w.length <= 6 ? 1 : 2);
-
-// Each entry's words are normalised once (kept per entry object), and each distinct word is scored once per query:
-// the typo check is the slow part, and thousands of entries share the same words.
-const prepped = new WeakMap();
-function prep(e) {
-  let p = prepped.get(e);
-  if (!p) {
-    const name = norm(e.name);
-    prepped.set(e, p = { name, words: [...name.split(' '), ...(e.words || []).filter(Boolean).flatMap(w => norm(String(w)).split(' '))] });
-  }
-  return p;
-}
-
-// entries: [{type, id, name, route, words: [extra searchable words]}]
-// Returns [{entry, score, readAs}] best first. readAs says how a typo was read.
-export function search(entries, query) {
-  const q = norm(query);
-  if (!q) return [];
-  // one scorer per query word: 3 exact, 2 prefix, 1 a close typo, 0 no match
-  const scorers = q.split(' ').map(w => {
-    const memo = new Map();
-    return t => {
-      let s = memo.get(t);
-      if (s === undefined) memo.set(t, s = t === w ? 3 : t.startsWith(w) && w.length >= 2 ? 2 : osa(w, t) <= allowance(w) ? 1 : 0);
-      return s;
-    };
-  });
-  const out = [];
-  for (const e of entries) {
-    const { name, words } = prep(e);
-    let score = name.includes(q) ? (name.startsWith(q) ? 6 : 4) : 0, readAs = null, all = true;
-    for (const sc of scorers) {
-      let best = 0;
-      for (const t of words) {
-        const s = sc(t);
-        if (s === 1 && !best) readAs = t;
-        if (s > best) best = s;
-      }
-      if (!best) { all = false; break; } // every word must match somewhere
-      score += best;
-    }
-    if (all && score) out.push({ entry: e, score, readAs });
-  }
-  return out.sort((a, b) => b.score - a.score);
-}
+/* ---------- search: typo-tolerant (search-index.js) ---------- */
+export { search, osa } from './search-index.js';
 
 /* ---------- small UI services ---------- */
 export function toast(msg) {

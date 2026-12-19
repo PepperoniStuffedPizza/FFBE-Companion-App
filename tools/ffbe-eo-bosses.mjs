@@ -1,5 +1,5 @@
-// ffbe-eo-bosses.mjs: boss data for the Team Builder from the offline app's game tables, for the events the FFBE Wiki has
-// no page for (Exvius Offline, fan project by Elvlin, https://github.com/Elvlin/exvius-offline: its battle bundles and the
+// ffbe-eo-bosses.mjs: boss data for the Team Builder from the offline app's game tables, for the Exvius Offline events the
+// FFBE Wiki has no boss data for (Exvius Offline, fan project by Elvlin, https://github.com/Elvlin/exvius-offline: its battle bundles and the
 // game's monster tables, pinned to one commit).
 //
 //   node tools/ffbe-eo-bosses.mjs fetch   download the pinned files into tools/cache/eo-battle/<commit>/
@@ -18,7 +18,7 @@
 // Exvius Offline data and files are used with the permission of its author (Elvlin); every page that uses them credits it.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { bossOf, needsFor, missionsOf, missionIndex, TE_ABOUT } from './ffbe-team.mjs';
+import { bossOf, needsFor, missionsOf, missionIndex, partyRules, TE_ABOUT, TE_FIELDS } from './ffbe-team.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'site', 'games', 'ffbe', 'data');
@@ -204,40 +204,55 @@ async function cmdBuild() {
   for (const k of Object.keys(te.rows)) if (k.startsWith('eo-')) delete te.rows[k];
   const keep = new Set();
   let nB = 0, nS = 0;
+  const PR = await readJson(path.join(DATA, 'party-rules.json')).catch(() => ({ areas: {} }));
+  let nNo = 0;
   for (const e of offline.events) {
-    if (e.key) continue; // it has a wiki page: the Team Builder reads that one
+    // a wiki page with boss data: the Team Builder reads that one (ffbe-team.mjs events)
+    if (e.key && te.rows[e.key]) continue;
     const d = await readJson(path.join(DATA, 'offline', 'events', `${e.area}.json`)).catch(() => null);
     if (!d?.battles?.length) continue;
+    const ruleOf = new Map((PR.areas[e.area] || []).map(m => [m[0], m[2]]));
     // one stage per battle with a real fight: the last wave's enemies that are bosses, or the strong ones (a fifth of the
-    // strongest's HP or more), one stage for battles with the same bosses; easiest first, so the hardest is the default
+    // strongest's HP or more), one stage for battles with the same bosses and rule; easiest first, so the hardest is the default.
+    // Enemies with no skill in the tables still count (name, HP, weaknesses, race), after those with skills.
     const stages = new Map();
     for (const bt of d.battles) {
       const wave = lastWave(bt.id);
       const flagged = new Set((bt.bosses || []).filter(x => x.boss).map(x => x.name));
       const hp = m => m.parts.reduce((a, p) => a + (+p[F.hp] || 0), 0), top = Math.max(0, ...wave.map(hp));
-      const pick = wave.filter(m => (flagged.size ? flagged.has(m.parts[0][F.name]) : hp(m) >= top / 5) && m.skills.length);
-      if (!pick.length || top < 1000) continue;
-      const sig = pick.map(m => `${m.parts[0][F.name]}:${hp(m)}`).sort().join('|');
-      if (!stages.has(sig)) stages.set(sig, { label: bt.name, hp: pick.reduce((a, m) => a + hp(m), 0), mons: pick, listed: bt.bosses || [], battles: [] });
+      const strong = wave.filter(m => (flagged.size ? flagged.has(m.parts[0][F.name]) : hp(m) >= top / 5));
+      const pick = top < 1000 ? [] : strong.some(m => m.skills.length) ? strong.filter(m => m.skills.length) : strong;
+      const rule = ruleOf.get(bt.id) || '', solo = (bt.challenges || []).some(c => /no companion/i.test(c[0]));
+      if (!pick.length && !rule) continue;
+      const sig = `${rule}#${pick.map(m => `${m.parts[0][F.name]}:${hp(m)}`).sort().join('|')}`;
+      if (!stages.has(sig)) stages.set(sig, { label: bt.name, hp: pick.reduce((a, m) => a + hp(m), 0), mons: pick, listed: bt.bosses || [], battles: [], rule, solo });
       stages.get(sig).battles.push(bt);
     }
-    if (!stages.size) continue;
-    // a long ranking or Vortex event keeps its ten hardest fights
-    const list = [...stages.values()].sort((a, b) => a.hp - b.hp).slice(-10);
-    const groupsOut = list.map(st => { const bosses = st.mons.map(m => boss(m, st.listed)); nB += bosses.length; nS += bosses.reduce((a, b) => a + b.abil.n, 0); return { label: st.label, bosses }; });
-    for (const g of groupsOut) g.needs = needsFor(g.bosses, [], false);
+    // nothing to fight that the tables tell apart: one entry for the event, so it is still in the picker
+    if (!stages.size) stages.set('all', { label: d.battles.length > 1 ? `All ${d.battles.length} battles` : d.battles[0].name, hp: 0, mons: [], listed: [], battles: d.battles, rule: '' });
+    // a long ranking or Vortex event keeps its ten hardest fights, and each fight with a rule of its own
+    const all = [...stages.values()].sort((a, b) => a.hp - b.hp), top10 = new Set(all.slice(-10)), rules = new Set();
+    const list = all.filter(st => top10.has(st) || (st.rule && !rules.has(st.rule) && rules.add(st.rule)));
+    const strip = t => { const x = String(t || '').startsWith(e.name) ? t.slice(e.name.length).replace(/^[\s:·–-]+/, '') : t; return x || t || 'Battle'; };
+    const groupsOut = list.map(st => {
+      const bosses = st.mons.slice(0, 5).map(m => boss(m, st.listed)); nB += bosses.length; nS += bosses.reduce((a, b) => a + b.abil.n, 0);
+      if (!bosses.length) nNo++;
+      return { label: strip(st.label), bosses, ...(st.rule ? { rule: st.rule } : {}), ...(st.solo ? { solo: 1 } : {}) };
+    });
+    for (const g of groupsOut) g.needs = g.bosses.length ? needsFor(g.bosses, [], false) : [];
     const missions = missionsOf({ battles: list.flatMap(st => st.battles.map(bt => ({ label: bt.name, missions: (bt.challenges || []).map(c => [c[0]]) }))) }, MI);
     const key = `eo-${e.area}`;
     await writeJson(path.join(DATA, 'team-events', `${key}.json`), { key, title: e.name, eo: e.area, groups: groupsOut, bonus: [], ...(missions.length ? { missions } : {}) });
     const races = [...new Set(groupsOut.flatMap(g => g.bosses.flatMap(b => b.races)))];
     const weak = [...new Set(groupsOut.flatMap(g => g.bosses.flatMap(b => Object.entries(b.res).filter(([, v]) => typeof v === 'number' && v < 0).map(([el]) => el))))];
-    te.rows[key] = [e.name, 'EO', e.release || '', e.art || '', groupsOut.length, groupsOut.reduce((m, g) => m + g.bosses.length, 0), 0, weak.join(','), races.join(','), groupsOut.map(g => g.label).join('|')];
+    te.rows[key] = [e.name, 'EO', e.release || '', e.art || '', groupsOut.length, groupsOut.reduce((m, g) => m + g.bosses.length, 0), 0, weak.join(','), races.join(','), groupsOut.map(g => g.label).join('|'), groupsOut.some(g => g.rule) ? 1 : 0];
     keep.add(key);
   }
   for (const f of await fs.readdir(path.join(DATA, 'team-events'))) if (f.startsWith('eo-') && !keep.has(f.replace(/\.json$/, ''))) await fs.unlink(path.join(DATA, 'team-events', f));
-  te.about = TE_ABOUT;
+  te.about = TE_ABOUT; te.fields = TE_FIELDS;
   await writeJson(path.join(DATA, 'team-events.json'), te);
-  log(`eo events: ${keep.size} offline-only events with boss data, ${nB} bosses, ${nS} skills (data/team-events/eo-*.json)`);
+  log(`eo events: ${keep.size} events with no wiki boss data, ${nB} bosses, ${nS} skills, ${nNo} fights with no boss in the tables (data/team-events/eo-*.json)`);
+  await partyRules(); // the wiki events' rules and the q-<area> quests, with these eo- events counted
 }
 
 const cmd = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname) ? process.argv[2] : undefined;

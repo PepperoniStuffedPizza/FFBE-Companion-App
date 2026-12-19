@@ -1,0 +1,474 @@
+{
+ "_about": "Other names readers type for a unit: the search finds the unit by any of them (tools/ffbe-search.mjs reads this file). \"wiki\" comes from the FFBE wiki's redirect pages (2026-12-17, checked by hand); add your own under \"own\" as \"<unit id>\": [\"name\", ...]. \"words\": words that mean the same, for any kind of entry: a name with the phrase on the left also answers to the words on the right. Run node tools/ffbe-search.mjs after a change.",
+ "words": {
+  "christmas": [
+   "xmas"
+  ],
+  "neo vision": [
+   "nv"
+  ]
+ },
+ "own": {},
+ "wiki": {
+  "100000315": [
+   "Majin Fina"
+  ],
+  "100004604": [
+   "Chiz"
+  ],
+  "100004903": [
+   "Eru"
+  ],
+  "100005304": [
+   "Soliel"
+  ],
+  "100005604": [
+   "Soze"
+  ],
+  "100005703": [
+   "Heretic"
+  ],
+  "100005905": [
+   "Eileen"
+  ],
+  "100006003": [
+   "Ulrika"
+  ],
+  "100006704": [
+   "Illus"
+  ],
+  "100006805": [
+   "Forren"
+  ],
+  "100007104": [
+   "Aquafina",
+   "Summer Fina"
+  ],
+  "100007205": [
+   "Dark Aquafina",
+   "SDF",
+   "Summer Majin Fina"
+  ],
+  "100007404": [
+   "Blanc"
+  ],
+  "100007505": [
+   "Runera"
+  ],
+  "100007705": [
+   "Dark Veritas",
+   "DV",
+   "VoD"
+  ],
+  "100007804": [
+   "Wind Veritas",
+   "WV",
+   "Veritas of the Wind",
+   "Air Veritas",
+   "VoH"
+  ],
+  "100007904": [
+   "Veritas of the Water",
+   "Water Veritas",
+   "VoW"
+  ],
+  "100008005": [
+   "FV",
+   "Fire veritas",
+   "Flame veritas",
+   "Vof"
+  ],
+  "100008104": [
+   "EV",
+   "Earth Veritas",
+   "Landlord",
+   "VoE"
+  ],
+  "100008205": [
+   "Light Veritas",
+   "LV",
+   "VoL"
+  ],
+  "100008605": [
+   "Ayaya"
+  ],
+  "100008703": [
+   "Tim"
+  ],
+  "100008903": [
+   "Grom"
+  ],
+  "100009105": [
+   "Lorraine"
+  ],
+  "100009805": [
+   "Elfried"
+  ],
+  "100010005": [
+   "Raegan"
+  ],
+  "100010104": [
+   "Sylvia"
+  ],
+  "100010904": [
+   "Orif"
+  ],
+  "100011004": [
+   "Mistair"
+  ],
+  "100011103": [
+   "Shaly"
+  ],
+  "100011504": [
+   "Ouga"
+  ],
+  "100011705": [
+   "Ice Knight Lasswell",
+   "CG Lasswell",
+   "CGL"
+  ],
+  "100011805": [
+   "LMF",
+   "CGF",
+   "CG Fina",
+   "LM Fina"
+  ],
+  "100011905": [
+   "CG Lid",
+   "HT Lid"
+  ],
+  "100012005": [
+   "Gunner Jake",
+   "CG Jake"
+  ],
+  "100012405": [
+   "CGS",
+   "BSS",
+   "CG Sakura",
+   "Blossoming Thunder",
+   "BS Sakura"
+  ],
+  "100012505": [
+   "CG Nichol",
+   "Ms nichol"
+  ],
+  "100012704": [
+   "Wado"
+  ],
+  "100013004": [
+   "Vern"
+  ],
+  "100013104": [
+   "Sedona"
+  ],
+  "100013504": [
+   "Silt"
+  ],
+  "100014204": [
+   "Elvis"
+  ],
+  "100015104": [
+   "Luminui"
+  ],
+  "100015204": [
+   "Xyle"
+  ],
+  "100015405": [
+   "Nal"
+  ],
+  "100016205": [
+   "Hyou"
+  ],
+  "100016503": [
+   "Lamira"
+  ],
+  "100016704": [
+   "Makumedi"
+  ],
+  "100016803": [
+   "Lottie"
+  ],
+  "100018904": [
+   "PNK"
+  ],
+  "100020505": [
+   "Fid"
+  ],
+  "100020905": [
+   "Fitra",
+   "Cilka"
+  ],
+  "100021705": [
+   "Ss charlotte",
+   "CG Charlotte"
+  ],
+  "100023205": [
+   "Krain",
+   "CG Rain"
+  ],
+  "100025805": [
+   "Delta Sakura",
+   "Delkura"
+  ],
+  "100027105": [
+   "Ifrit rain"
+  ],
+  "100027205": [
+   "Bahamut fina"
+  ],
+  "100027305": [
+   "Diabolos sol"
+  ],
+  "100027505": [
+   "Alexander Charlotte"
+  ],
+  "100027605": [
+   "Shiva lasswell"
+  ],
+  "100027705": [
+   "Raegenv2",
+   "Odin Raegen"
+  ],
+  "100027905": [
+   "Physalisv2",
+   "Tetra physalis",
+   "Tetra Sylphid Physalis"
+  ],
+  "100030505": [
+   "Bighard",
+   "S&I"
+  ],
+  "100030605": [
+   "Sayaka"
+  ],
+  "100031007": [
+   "NV Rain",
+   "Rain -Neo Vision- - Brave Shifted"
+  ],
+  "100031707": [
+   "Faisy"
+  ],
+  "100033605": [
+   "Grim Reaper Sakura",
+   "Halloween Sakura",
+   "GLS"
+  ],
+  "100033705": [
+   "Halloween Nichol"
+  ],
+  "201000104": [
+   "WoL"
+  ],
+  "201000405": [
+   "AWOL"
+  ],
+  "202001605": [
+   "CG Firion"
+  ],
+  "203000105": [
+   "OK"
+  ],
+  "203000704": [
+   "Desh"
+  ],
+  "203000803": [
+   "CoD"
+  ],
+  "203001605": [
+   "Cg ok"
+  ],
+  "204000115": [
+   "DKC"
+  ],
+  "204001505": [
+   "Kid Rydia"
+  ],
+  "204001605": [
+   "Helmless Kain"
+  ],
+  "204001805": [
+   "Rubicant",
+   "Rubi"
+  ],
+  "204002205": [
+   "Pecil"
+  ],
+  "205000203": [
+   "Lenna"
+  ],
+  "205000805": [
+   "Gilgamesh"
+  ],
+  "205001005": [
+   "Galufv2"
+  ],
+  "205001105": [
+   "Bartzv2"
+  ],
+  "205001205": [
+   "CG Lenna",
+   "Lennav2"
+  ],
+  "206002105": [
+   "Cg terra"
+  ],
+  "206002305": [
+   "Great Mage Kefka"
+  ],
+  "207000305": [
+   "Tifa - Brave Shifted"
+  ],
+  "207001205": [
+   "Rufus Shinra"
+  ],
+  "207001605": [
+   "Ac cloud"
+  ],
+  "207001705": [
+   "Ac tifa"
+  ],
+  "207001904": [
+   "Yazoo and Loz"
+  ],
+  "207002007": [
+   "Cloud (FFVII REMAKE) - Brave Shifted",
+   "NV Cloud"
+  ],
+  "207002207": [
+   "NV Aerith",
+   "Aerith (FFVII REMAKE) - Brave Shifted"
+  ],
+  "209001405": [
+   "BM Vivi"
+  ],
+  "209001505": [
+   "Cg zidane",
+   "Zidanev2"
+  ],
+  "209001805": [
+   "Freyav2"
+  ],
+  "210001805": [
+   "CG Tidus",
+   "Tidusv2"
+  ],
+  "211000805": [
+   "Shantotto II"
+  ],
+  "211001205": [
+   "CG Shantotto"
+  ],
+  "212001004": [
+   "Pride of Nabradia"
+  ],
+  "212001505": [
+   "Vaanv2",
+   "Vaan v2",
+   "CG Vaan"
+  ],
+  "213001005": [
+   "Cg lightning",
+   "Rightning"
+  ],
+  "213001205": [
+   "Hecatoncheir Vanille"
+  ],
+  "214000605": [
+   "Yshtolav2"
+  ],
+  "215000205": [
+   "Gladio"
+  ],
+  "215002005": [
+   "CP Noctis",
+   "CG Noctis"
+  ],
+  "253000805": [
+   "Orlando",
+   "Orlandu"
+  ],
+  "302000705": [
+   "WKN"
+  ],
+  "310000403": [
+   "210"
+  ],
+  "335000205": [
+   "Khloud"
+  ],
+  "339000105": [
+   "Gilgamesh wotv"
+  ],
+  "401000205": [
+   "Halloween Rain"
+  ],
+  "401000305": [
+   "Vampire Lasswell",
+   "Halloween Lasswell"
+  ],
+  "401000404": [
+   "Halloween Fina"
+  ],
+  "401000503": [
+   "Halloween Lid"
+  ],
+  "401001105": [
+   "Zargabath",
+   "Zarg"
+  ],
+  "401001504": [
+   "Rubicant",
+   "Rubi"
+  ],
+  "401001705": [
+   "Roberta"
+  ],
+  "401002005": [
+   "Grim Reaper Sakura",
+   "Halloween Sakura",
+   "GLS"
+  ],
+  "401002104": [
+   "Halloween Nichol"
+  ],
+  "401002204": [
+   "Halloween Jake"
+  ],
+  "401002605": [
+   "Christine1"
+  ],
+  "401006705": [
+   "Bai Hu",
+   "Zhu Que"
+  ],
+  "401007605": [
+   "Zeno"
+  ],
+  "401008607": [
+   "NV Elena"
+  ],
+  "401008705": [
+   "Foo"
+  ],
+  "401008805": [
+   "XWQL",
+   "XW"
+  ],
+  "401008905": [
+   "Bighard",
+   "S&I"
+  ],
+  "401009005": [
+   "Sayaka"
+  ],
+  "401009907": [
+   "NV Elena"
+  ],
+  "401010707": [
+   "Bulwark"
+  ],
+  "401010807": [
+   "Kakt"
+  ]
+ }
+}

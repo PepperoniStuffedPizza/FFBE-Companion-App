@@ -55,7 +55,7 @@ export function rateFor(date, rarity) {
   return { era, per: tier?.per != null ? tier.per / 100 : null, total: tier?.total != null ? tier.total / 100 : null };
 }
 
-function uIcon(u, size = 48) {
+export function uIcon(u, size = 48) {
   return u?.icon ? img(u.icon, '', { w: size, h: Math.round(size * 38 / 56), cls: 'uic' }) : h('span.ph-ic', { 'data-tone': 'nv', style: { width: `${size * .7}px`, height: `${size * .7}px` }, 'aria-hidden': 'true' });
 }
 // where a role tag came from (tools/ffbe-team.mjs tags): shown as the chip's tooltip, and skill tags are drawn dashed
@@ -66,7 +66,7 @@ const ROLE_FROM = {
   'skills-light': 'Read from its skills (Light: a minor part of its kit)',
   'other-version': 'No data for this version: taken from its other versions',
 };
-const rarityChip = r => h('span.rar', { 'data-r': r }, r);
+export const rarityChip = r => h('span.rar', { 'data-r': r }, r);
 
 /* The unit's sprite, four ways: the game's IDLE animation (unit_idle_cgs) or its BATTLE stance (unit_standby_cgs),
    each ANIMATED or as a STILL (the idle still is the game's own still sprite; the battle still is the stance's first
@@ -361,7 +361,7 @@ export async function unitsView(_, params) {
     why((off ? 'Every unit, with how to get it in Exvius Offline: its summon pools, free claims, shops and rewards. EO marks units the offline app gives out.' : 'Every unit on Global and Japan (summonable, story and event units). Open one for its banners and odds, any shop that sold it, its kit and what it takes to awaken.')
       + ' Each unit is listed once: its Brave Shift form is on its page. The icons under a name are the elements it deals damage with.'),
     off ? await O.offlineOnlyUnits() : null,
-    h('div.fbar.fs-bar', input, fs.button, sort), fs.bar, count, grid, sentinel);
+    h('div.fbar.fs-bar', input, fs.button, sort, h('a.btn.sm.gold.tl-btn', { href: '#/tiers' }, 'Tier list')), fs.bar, count, grid, sentinel);
 }
 
 /* =========================================================

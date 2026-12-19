@@ -24,7 +24,8 @@ const readJson = async p => JSON.parse(await fs.readFile(p, 'utf8'));
 const writeJson = (p, o) => fs.writeFile(p, JSON.stringify(o));
 const exists = p => fs.access(p).then(() => true, () => false);
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-export const TE_ABOUT = 'Events whose wiki page has boss infoboxes or a Unit Bonus table, read by tools/ffbe-team.mjs; eo-<area>: events with no wiki page, from the offline app\'s game tables (tools/ffbe-eo-bosses.mjs).';
+export const TE_ABOUT = 'Events whose wiki page has boss infoboxes or a Unit Bonus table, read by tools/ffbe-team.mjs; eo-<area>: the other Exvius Offline events, from the offline app\'s game tables (tools/ffbe-eo-bosses.mjs); q-<area>: other quests with a party rule. rule: 1 when a fight has one (data/party-rules.json).';
+export const TE_FIELDS = ['title', 'server', 'start', 'banner', 'groups', 'bosses', 'bonus', 'weak', 'races', 'labels', 'rule'];
 
 const ELEMENTS = ['fire', 'ice', 'lightning', 'water', 'wind', 'earth', 'light', 'dark'];
 const AILMENTS = ['poison', 'blind', 'sleep', 'silence', 'paralyze', 'confuse', 'disease', 'petrify'];
@@ -1174,12 +1175,63 @@ async function buildEvents() {
   // events built from the offline app's game tables (eo-<area>, tools/ffbe-eo-bosses.mjs build) are kept as they are
   const old = await readJson(path.join(DATA, 'team-events.json')).catch(() => ({ rows: {} }));
   for (const [k, r] of Object.entries(old.rows)) if (k.startsWith('eo-')) rows[k] = r;
+  for (const f of await fs.readdir(path.join(DATA, 'team-events'))) if (f.startsWith('q-')) await fs.unlink(path.join(DATA, 'team-events', f)); // partyRules makes them again
   for (const f of await fs.readdir(path.join(DATA, 'team-events'))) if (!rows[f.replace(/\.json$/, '')]) await fs.unlink(path.join(DATA, 'team-events', f));
   await writeJson(path.join(DATA, 'team-events.json'), {
     about: TE_ABOUT,
-    fields: ['title', 'server', 'start', 'banner', 'groups', 'bosses', 'bonus', 'weak', 'races', 'labels'], rows,
+    fields: TE_FIELDS, rows,
   });
+  await partyRules();
   log(`events: ${Object.keys(rows).length} with boss data (${n.linked} via linked pages), ${n.boss} bosses: ${n.listed} with attacks on their page, ${n.borrowed} borrowed from another page, ${n.tips} read from the page's tips, ${n.none} with nothing on the wiki; ${n.pattern} with an attack pattern; ${n.bonus} with bonus units, ${n.clears} with clears`);
+}
+
+/* ---------- party rules (the other version of the companion's way, 2026-12-19) ----------
+   Each fight gets the game's rule for who may join (data/party-rules.json, built there from the game's rule tables):
+   on a wiki event by the difficulty its label names, or the one rule all the event's quests share; a rule no listed
+   fight carries becomes a fight of its own. eo-<area> events carry theirs from tools/ffbe-eo-bosses.mjs. Then
+   q-<area>: every other quest place with a rule (★3 only colosseum, Dark Visions, fragment quests). Safe to run again:
+   node tools/ffbe-team.mjs rules */
+const words = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const DIFF = { beg: 'bgn', beginner: 'bgn', intermediate: 'int', advanced: 'adv', professional: 'pro', elite: 'elt', legend: 'lgd', exploration: 'exp' };
+const tokens = s => new Set(words(s).split(' ').map(x => DIFF[x] || x).filter(x => x !== 'lv' && x !== 'lvl' && x !== 'level'));
+export async function partyRules() {
+  const PR = await readJson(path.join(DATA, 'party-rules.json')).catch(() => null);
+  if (!PR) return;
+  const te = await readJson(path.join(DATA, 'team-events.json')), rows = te.rows;
+  const E = (await readJson(path.join(DATA, 'offline', 'events.json'))).events, n = { wiki: 0, extra: 0, eo: 0, q: 0 };
+  for (const k of Object.keys(rows)) if (k.startsWith('q-')) { delete rows[k]; await fs.unlink(path.join(DATA, 'team-events', `${k}.json`)).catch(() => {}); }
+  const nBattles = async a => (await readJson(path.join(DATA, 'offline', 'events', `${a}.json`)).catch(() => null))?.battles?.length || 0;
+  const areaOfKey = new Map(); for (const e of E) if (e.key) (areaOfKey.get(e.key) || areaOfKey.set(e.key, []).get(e.key)).push(String(e.area));
+  const ruled = new Set();
+  for (const [key, row] of Object.entries(rows)) {
+    if (key.startsWith('eo-')) { const a = key.slice(3); if (PR.areas[a]) ruled.add(a); row[10] = (await readJson(path.join(DATA, 'team-events', `${key}.json`))).groups.some(g => g.rule) ? 1 : 0; continue; }
+    const areas = areaOfKey.get(key) || [], ms = areas.flatMap(a => (PR.areas[a] ? (ruled.add(a), PR.areas[a]) : []));
+    if (!ms.length) { row[10] = 0; continue; }
+    let total = 0; for (const a of areas) total += await nBattles(a);
+    const file = path.join(DATA, 'team-events', `${key}.json`), d = await readJson(file);
+    const ids = [...new Set(ms.map(m => m[2]))], covered = new Set(d.groups.map(g => g.rule).filter(Boolean));
+    for (const g of d.groups) {
+      if (g.rule) continue;
+      const want = [...tokens(g.label)].filter(t => /^(bgn|int|adv|pro|elt|lgd|hard|normal|easy|chaos|ex\d*|\d+)$/.test(t));
+      const hit = want.length ? ms.filter(m => want.every(t => tokens(m[1]).has(t))) : [];
+      const of = hit.length ? [...new Set(hit.map(m => m[2]))] : ids.length === 1 && (!total || ms.length >= total) ? ids : [];
+      if (of.length === 1) { g.rule = of[0]; covered.add(of[0]); }
+    }
+    for (const id of ids) if (!covered.has(id)) { const q = ms.filter(m => m[2] === id); d.groups.push({ label: q.length > 1 ? `${q[0][1]} and ${q.length - 1} more` : q[0][1], bosses: [], needs: [], rule: id }); n.extra++; }
+    await writeJson(file, d); row[4] = d.groups.length; row[9] = d.groups.map(g => g.label).join('|'); row[10] = d.groups.some(g => g.rule) ? 1 : 0; n.wiki++;
+  }
+  for (const [a, ms] of Object.entries(PR.areas)) {
+    if (ruled.has(a)) continue;
+    const by = new Map(); for (const m of ms) (by.get(m[2]) || by.set(m[2], []).get(m[2])).push(m[1]);
+    const groups = [...by].map(([id, q]) => ({ label: `${q[0]}${new Set(q).size > 1 ? ` and ${new Set(q).size - 1} more` : ''}`, bosses: [], needs: [], rule: id })), title = String(PR.areaNames[a] || ms[0][1]).replace(/\bAbys\b/, 'Abyss');
+    await writeJson(path.join(DATA, 'team-events', `q-${a}.json`), { key: `q-${a}`, title, wiki: '', groups, bonus: [] });
+    rows[`q-${a}`] = [title, '', '', '', groups.length, 0, 0, '', '', groups.map(g => g.label).join('|'), 1];
+    n.q++;
+  }
+  for (const r of Object.values(rows)) r[10] ??= 0;
+  te.about = TE_ABOUT; te.fields = TE_FIELDS;
+  await writeJson(path.join(DATA, 'team-events.json'), te);
+  log(`party rules: on ${n.wiki} wiki events (${n.extra} as a quest of their own), ${n.q} other quest places`);
 }
 
 /* =========================================================
@@ -1479,6 +1531,7 @@ else if (step === 'build') { await buildUnits(); await buildTags(); await buildE
 else if (step === 'tags') await buildTags();
 else if (step === 'units') { await buildUnits(); await buildTags(); }
 else if (step === 'events') await buildEvents();
+else if (step === 'rules') await partyRules();
 else if (step === 'gear') await buildGear();
 else if (step === 'wiki') await wiki();
-else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) console.log('usage: node tools/ffbe-team.mjs art | build | units | events | wiki');
+else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) console.log('usage: node tools/ffbe-team.mjs art | build | units | events | rules | wiki');

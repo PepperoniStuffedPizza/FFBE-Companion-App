@@ -326,9 +326,32 @@ await test('Exvius Offline events in the Team Builder: Abyss Hole - Floor 55 (no
   assert.ok(a.abil.n >= 10 && a.abil.dispel && a.abil.ails.includes('stop'));
   assert.ok(d.groups[0].needs.some(n => n.k === 'avoid' && n.el === 'wind') && d.groups[0].needs.some(n => n.fam === 'mitig'));
   assert.ok(d.missions.some(m => m.k === 'lb' && m.n === 4), 'Use 4 or more limit bursts');
-  // a wiki event is never one of these: no eo- key has a wiki page of its own
+  // a wiki event with boss data is never one of these: an eo- event has no wiki page, or one with no boss data
   const off = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/offline/events.json'), 'utf8')).events;
-  for (const k of eo) assert.ok(!off.find(e => `eo-${e.area}` === k)?.key, `${k} has a wiki page`);
+  for (const k of eo) { const key = off.find(e => `eo-${e.area}` === k)?.key; assert.ok(!key || !ix.rows[key], `${k} is also the wiki event ${key}`); }
+  assert.ok(eo.length > 400, `${eo.length} offline events (every one the wiki has no boss data for)`);
+});
+await test('party rules: the game\'s own rules reach the Team Builder (only FFVII units, ★3 starters, Dark Visions bans)', async () => {
+  const prtmp = path.join(path.dirname(tmp), 'partyrules.mjs');
+  await fs.writeFile(prtmp, `const load = async () => null;\n${(await fs.readFile(path.join(ROOT, 'site/app/partyrules.js'), 'utf8')).replace(/^import .*$/gm, '')}`);
+  const { barred, problems, ruleOf } = await import(pathToFileURL(prtmp));
+  const PR = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/party-rules.json'), 'utf8'));
+  const ix = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/team-events.json'), 'utf8'));
+  assert.equal(ix.fields[10], 'rule');
+  const q = Object.keys(ix.rows).filter(k => k.startsWith('q-'));
+  assert.ok(q.length >= 60, `${q.length} quests with a rule`);
+  for (const k of q) { const d = JSON.parse(await fs.readFile(path.join(ROOT, `site/games/ffbe/data/team-events/${k}.json`), 'utf8')); assert.ok(d.groups.length && d.groups.every(g => PR.rules[g.rule]), `${k}: every fight has a known rule`); }
+  // every rule a fight names is in the table, and the rule column says so
+  let n = 0;
+  for (const [k, r] of Object.entries(ix.rows)) { if (!r[10]) continue; const d = JSON.parse(await fs.readFile(path.join(ROOT, `site/games/ffbe/data/team-events/${k}.json`), 'utf8')); assert.ok(d.groups.some(g => PR.rules[g.rule]), k); n++; }
+  assert.ok(n > 100, `${n} events and quests with a rule`);
+  // Dark Visions Abyss: a unit it bars can't join, and says why
+  const [id, rule] = Object.entries(PR.rules).find(([, r]) => r.ban?.length && r.banVc?.length);
+  assert.ok(barred(PR, rule, rule.ban[0], 7)); assert.equal(barred(PR, rule, '100000102', 5), null);
+  // no two of the same unit
+  const nd = Object.values(PR.rules).find(r => r.nodup);
+  if (nd) assert.ok(problems(PR, nd, [{ id: 'a', key: 'x' }, { id: 'b', key: 'x' }]).some(x => /twice/.test(x.t)));
+  assert.equal(ruleOf(PR, id), rule);
 });
 await test('gear: a tank takes resistance to the element the boss hits with', () => {
   const tank = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat'] }); tank.p.stats = [6000, 200, 150, 300, 100, 250];

@@ -23,6 +23,7 @@
     ],
     "source": "Gematsu, Aug 2024 and Aug 2025 end-of-service reports"
   },
+  "kindIcons": { "item": "assets/img/nav-items.webp", "equip": "assets/img/equip-sword.webp", "materia": "assets/icons/m504030030.webp", "currency": "assets/img/icon-trust-coin.webp" },
   "currency": {
     "premium": {
       "name": "Lapis",
@@ -356,6 +357,11 @@
       "icon": "assets/img/nav-visioncards.webp"
     },
     {
+      "route": "skills",
+      "label": "Skills",
+      "icon": "assets/icons/cdn-ability_54.png"
+    },
+    {
       "route": "espers",
       "label": "Espers",
       "icon": "assets/img/nav-espers.webp"
@@ -421,7 +427,7 @@
     {
       "label": "Exvius Offline (FFBE Offline) by Elvlin",
       "url": "https://github.com/Elvlin/exvius-offline",
-      "use": "Exvius Offline data and files are used from the FFBE Offline repo: the offline summon pools and rates, shops, bundles, rewards, Vortex events and the save format, and the game's monster tables behind the Team Builder's boss data for events with no wiki page"
+      "use": "Exvius Offline data and files are used from the FFBE Offline repo: the offline summon pools and rates, shops, bundles, rewards, Vortex events and the save format, and the game's monster tables behind the Team Builder's boss data for events the wiki has no boss data for, and the game's rule tables behind the Team Builder's party rules (who can join each quest)"
     },
     {
       "label": "BF Companion (Nervequakes/BF-Companion)",
