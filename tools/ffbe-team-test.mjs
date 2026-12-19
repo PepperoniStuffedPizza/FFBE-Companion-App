@@ -353,6 +353,21 @@ await test('party rules: the game\'s own rules reach the Team Builder (only FFVI
   if (nd) assert.ok(problems(PR, nd, [{ id: 'a', key: 'x' }, { id: 'b', key: 'x' }]).some(x => /twice/.test(x.t)));
   assert.equal(ruleOf(PR, id), rule);
 });
+await test('item pages: English names for Japan-only items, who gear is for, fragment conversion (tools/item-extras.mjs)', async () => {
+  const it = k => fs.readFile(path.join(ROOT, `site/games/ffbe/data/items/${k}.json`), 'utf8').then(JSON.parse);
+  const knife = await it('e301005400'), ix = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/items.json'), 'utf8'));
+  assert.equal(knife.name, 'Family Chicken Knife'); assert.equal(knife.jpName, 'ファミチキンナイフ'); assert.equal(ix.rows.e301005400[0], 'Family Chicken Knife');
+  assert.deepEqual(knife.effects, ["Grant 'Family Chicken Knife' passive"], 'the effect line names the skill in English too');
+  const armor = await it('e1100000831');
+  assert.ok(armor.grants.some(g => g.req?.startsWith('u:')) && armor.grants.some(g => g.req?.startsWith('r:')), 'skills say who they are for');
+  const frag = await it('i250000010');
+  assert.deepEqual(frag.get.convert[0], { uid: '207002007', unit: 'Cloud (FFVII REMAKE)', copy: 'NV', n: 50, pearls: 1 });
+  // a second apply changes nothing
+  const before = JSON.stringify(knife);
+  const { execFileSync } = await import('node:child_process');
+  execFileSync(process.execPath, [path.join(ROOT, 'tools/item-extras.mjs'), 'apply']);
+  assert.equal(JSON.stringify(await it('e301005400')), before);
+});
 await test('gear: a tank takes resistance to the element the boss hits with', () => {
   const tank = mk('Knight', { powP: 20, lv: { ptank: 3 }, kit: ['equip|Hat'] }); tank.p.stats = [6000, 200, 150, 300, 100, 250];
   const f = fightW({}, { els: { fire: 3 } });

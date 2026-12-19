@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.51",
+    "date": "2026-12-19",
+    "changes": [
+      "Item pages: 2,952 Japan-only items now have English names, with the Japanese name underneath and where the English came from (Exvius Offline, or our own translation). Their skills have English names too, so they show in the Skills page under the same name as on Global gear.",
+      "Item pages: gear says who can wear it (\"Can only be worn by: men\", or the units it's for), and each skill it gives links to the Skills page and says who it is for (\"Only for: Imperial Shield Wilhelm\").",
+      "Item pages: unit fragments show what a spare copy of the unit converts into; tickets and key items show what they're for (from the wiki); every thing a shop sells has its icon and links to its page (units, vision cards, and the item a recipe crafts); recipes with no book page show the game's recipe-book icon."
+    ]
+  },
+  {
     "version": "1.0.50",
     "date": "2026-12-19",
     "changes": [

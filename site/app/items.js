@@ -2,10 +2,12 @@
 // Data comes from tools/ffbe-items.mjs (index: data/items.json, detail: data/items/<key>.json).
 // Hand-written pages (data/curated/*.json) are merged in by the build and drawn on top.
 import { G, load, rows, h, img, rich, fmt, odds, store, cmp, endless, onInput } from './core.js';
-import { section, why, pill, mtag, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, notFound, remember, unitTile, filterSheet, fxGroup, fxHints, fxLines, getCard, plateArt, getGroup } from './views.js';
+import { section, why, pill, typePill, hitTags, mtag, stamp, quick, fold, jumpBar, favButton, sourcesBlock, archiveNote, notFound, remember, unitTile, filterSheet, fxGroup, fxHints, fxLines, getCard, plateArt, getGroup } from './views.js';
 import { readTags, finder, knownTicks, strength, norm } from './itemfx.js';
 import { vcCount, DH_HINT } from './visioncards.js';
 import { nm, both } from './i18n.js';
+import { skillHref } from './skillkey.js';
+import { rulesData, reqSay } from './partyrules.js';
 import { eventArt, eventIndex, shopIndex, bannerImg, shopCards, eventCards, artFor } from './events.js';
 import * as O from './offline.js';
 
@@ -33,6 +35,14 @@ export function itemIcon(r, size = 40) {
 function itemLink(r, fallbackName, extra) {
   if (!r) return h('span.ilink.dead', h('span.ph-ic', { 'data-tone': 'steel', 'aria-hidden': 'true' }), h('span', fallbackName), extra || null);
   return h('a.ilink', { href: `#/item/${r.key}` }, itemIcon(r, 28), h('span', r.name), extra || null);
+}
+// a recipe with no book record of its own: its name beside the game's recipe-book icon for the kind of thing it crafts
+// (game.json recipeIcons), not a blank placeholder
+const ARMOR = /Shield|Armor|Hat|Helm|Robe|Cloth/;
+function recipeBook(d, name) {
+  const ic = cfg().recipeIcons || {};
+  const kind = d.kind === 'materia' ? 'materia' : d.kind !== 'equip' ? 'item' : d.type === 'Accessory' ? 'accessory' : ARMOR.test(d.type || '') ? 'armor' : 'weapon';
+  return h('span.ilink.dead', ic[kind] ? img(ic[kind], '', { w: 28, h: 28, cls: 'ic' }) : h('span.ph-ic', { 'data-tone': 'steel', 'aria-hidden': 'true' }), h('span', nm(name)));
 }
 const serverPill = s => (s === 'JP' ? pill('JP only', 'red', { title: 'Only released on the Japanese server' }) : null);
 
@@ -159,7 +169,7 @@ export async function itemsView() {
    Item page
    ========================================================= */
 export async function itemView(key) {
-  const [d, idx, events, ui] = await Promise.all([load(`data/items/${key}.json`), itemIndex(), load('data/events.json'), load('data/units.json')]);
+  const [d, idx, events, ui, RU] = await Promise.all([load(`data/items/${key}.json`), itemIndex(), load('data/events.json'), load('data/units.json'), rulesData()]);
   if (!d) return notFound('item');
   remember(`item:${key}`);
   const R = k => (k ? idx.byKey.get(k) : null);
@@ -167,26 +177,37 @@ export async function itemView(key) {
   const off = O.isOffline();
   // Offline mode shows only how to get it in Exvius Offline
   const g = off ? await O.offlineGet(d.get || {}) : d.get || {}, u = d.use || {};
-  const unitsIdx = rows(ui);
+  const unitsIdx = rows(ui), unitName = id => { const r = ui.rows[id] || ui.rows[String(id).slice(0, -2) + '05'] || ui.rows[String(id).slice(0, -2) + '07']; return r ? r[ui.fields.indexOf('name')] : null; };
+  // who may wear it: "u:<unit ids>", "g:1|2" (men / women) or "r:<rule>" (a group in the game's rule table), in words
+  const rq = d.equip?.requirements || d.materia?.requirements, wearer = rq ? reqSay(RU, `${rq[0] === 'UNIT_ID' ? 'u' : rq[0] === 'SEX' ? 'g' : 'r'}:${[].concat(rq[1]).join('|')}`, unitName) : '';
+  // vision cards an exchange offers: their own picture and page
+  const vcIdx = (d.use?.exchangesFor || []).some(x => x.type === 'VISIONCARD') ? rows(await load('data/visioncards.json')) : [];
+  // a Japan-only name that is our own translation reads "English (日本語)": the title shows the English, the line under it
+  // the Japanese and where the English came from (tools/item-extras.mjs)
+  const ownAt = d.jpName ? String(d.name).lastIndexOf(` (${d.jpName})`) : -1;
+  const title = ownAt > 0 ? d.name.slice(0, ownAt) : d.name;
+  const enFrom = ownAt > 0 ? 'our own translation' : 'English from Exvius Offline';
 
   /* hero */
   const hero = h('header.hero.item', { 'data-tone': CAT_TONE[d.category] || 'steel' },
     h('div.hero-stage.item', h('div.hero-glow', { 'aria-hidden': 'true' }), me?.icon ? img(me.icon, d.name, { cls: 'item-ic', w: 69, h: 69, eager: true }) : itemIcon(me, 96)),
     h('div.hero-info',
       h('p.eyebrow', [d.category, d.type && d.type !== d.category ? d.type : null, d.equip?.rarity ? `${d.equip.rarity}★` : null].filter(Boolean).join(' · ')),
-      h('h1.name', d.name),
-      d.nameJp ? h('p.dim', { lang: 'ja' }, d.nameJp) : null,
+      h('h1.name', title),
+      d.jpName ? h('p.dim', 'Japanese name: ', h('span', { lang: 'ja' }, d.jpName), ` · ${enFrom}`) : null,
+      d.nameJp && d.nameJp !== d.jpName ? h('p.dim', { lang: 'ja' }, d.nameJp) : null,
       h('div.chips.static', serverPill(d.server), d.equip?.twoHanded ? pill('Two-handed', 'steel') : null,
         d.materia?.unique ? pill('Unique', 'steel') : null, d.priceSell ? pill(`Sells for ${fmt.num(d.priceSell)} Gil`, 'steel', { icon: cfg().currency.soft.icon }) : null),
       d.desc ? h('blockquote.desc', d.desc) : null,
       d.effects?.length ? h('ul.effects', d.effects.map(e => h('li', rich(e)))) : null,
       // what each granted skill does (the line above only names it)
       d.grants?.length ? h('div.grants', d.grants.map(g => h('div.grant',
-        h('p.ab-h', h('span.ab-n', g.name), pill(g.type, g.type === 'Passive' ? 'steel' : g.type === 'Magic' ? 'violet' : 'cyan'), g.mp ? h('span.dim', ` · ${g.mp} MP`) : null,
+        h('p.ab-h', h('a.ab-n.sk-link', { href: skillHref(g.name), title: 'Who else has this skill' }, g.name), typePill(g, g.type === 'Passive' ? 'steel' : g.type === 'Magic' ? 'violet' : 'cyan'), ...hitTags(g), g.mp ? h('span.dim', ` · ${g.mp} MP`) : null,
           g.from === 'wiki' ? h('span.inf', { title: 'The game data has no English text for this effect: the wording is from the wiki' }, 'Wiki text') : null),
+        g.req ? (t => (/ and \d+ more$/.test(t) ? h('details.only', h('summary', h('b', 'Only for: '), t), h('p', reqSay(RU, g.req, unitName, true))) : h('p.only', h('b', 'Only for: '), t)))(reqSay(RU, g.req, unitName)) : null,
         g.effects.length ? h('ul.effects', g.effects.map(e => h('li', rich(e)))) : h('p.dim', 'Its effect text is not in the game data or on the wiki.')))) : null,
-      d.equip ? equipStats(d.equip) : null,
-      d.server === 'JP' ? h('p.fine', 'Japan-only entry: the datamine has no English name, so it is shown as in the game.') : null),
+      d.equip ? equipStats(d.equip, wearer) : null,
+      d.server === 'JP' ? h('p.fine', d.jpName ? 'Japan-only entry: the Japanese game never gave it an English name.' : 'Japan-only entry: the datamine has no English name, so it is shown as in the game.') : null),
     favButton('item', key, d.name));
 
   /* quick answers */
@@ -234,7 +255,7 @@ export async function itemView(key) {
       h('b.q-n', `×${fmt.num(m.n)}`))), 10, 'quest rewards'))));
   if (g.recipes?.length) parts.push(h('div.htg-grp', h('h3.sub.htg-h', 'Crafting'),
     g.recipes.map(r => h('div.recipe',
-      h('p.ab-h', itemLink(R(r.book), r.bookName), r.count > 1 ? pill(`makes ×${r.count}`, 'violet') : null, r.time ? h('span.dim', ` ${fmtTime(r.time)}`) : null),
+      h('p.ab-h', r.book && R(r.book) ? itemLink(R(r.book), r.bookName) : recipeBook(d, r.bookName), r.count > 1 ? pill(`makes ×${r.count}`, 'violet') : null, r.time ? h('span.dim', ` ${fmtTime(r.time)}`) : null),
       h('div.mats', r.mats.map(m => itemLink(R(m.key), m.name, h('b.mat-n', ` ×${fmt.num(m.n)}`)))),
       r.from ? h('p.dim', `Recipe from: ${r.from}`) : null))));
   // trust rewards: the unit that gives it, with its picture, linked to its page
@@ -245,20 +266,52 @@ export async function itemView(key) {
       meta: t.kind === 'STMR' ? 'Super trust reward: max its super trust' : 'Trust reward: max its trust (TMR)',
       badges: [own ? pill(own.server === 'JP' ? 'Japan' : 'Global', own.server === 'JP' ? 'red' : 'blue') : null] });
   }), 6, 'units'));
-  if (g.wiki?.length) parts.push(h('div.htg-grp', h('h3.sub.htg-h', 'Other sources (wiki)'),
+  // a unit fragment: turning a spare copy of its unit into fragments (amounts from the wiki). Exvius Offline has the same
+  // fragment conversion menu: on that side the card also says where the offline app gives the unit itself
+  if (g.convert?.length) {
+    const c0 = g.convert[0], own = unitsIdx.find(x => x.id === String(c0.uid)), pearl = R('i293000100');
+    let eoNote = null;
+    if (off) {
+      const [us, ub] = await Promise.all([load('data/offline/unit-sources.json'), load('data/offline/unit-banners.json')]);
+      const where = [...new Set((us?.[c0.uid] || []).map(r => r[1]).filter(Boolean))], nb = (ub?.[c0.uid] || []).length;
+      eoNote = where.length || nb ? `Exvius Offline gives ${c0.unit}: ${[...where.slice(0, 3), where.length > 3 ? `${where.length - 3} more` : null, nb ? `${nb} summon${nb > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ')}. Tap the unit for each one.` : `Exvius Offline records no way to get ${c0.unit} itself.`;
+    }
+    parts.push(getGroup('Fragment conversion', [getCard({ tag: 'Convert a copy', tone: 'violet', href: own ? `#/unit/${own.id}` : null, title: c0.unit,
+      art: plateArt(own?.icon ? img(own.icon, '', { w: 84, h: 57, cls: 'uic' }) : null, c0.unit),
+      meta: g.convert.map(c => `${g.convert.length > 1 ? `${c.copy} copy: ` : 'A spare copy: '}${c.n} fragments and ${c.pearls} ${pearl?.name || 'Transcension Pearl'}${c.pearls > 1 ? 's' : ''}`).join(' · '),
+      note: eoNote,
+      badges: [own ? pill(own.server === 'JP' ? 'Japan' : 'Global', own.server === 'JP' ? 'red' : 'blue') : null] })], 6, 'units'));
+  }
+  const wikiGroups = (g.wiki || []).filter(x => !(g.convert?.length && /^Fragment Conversion$/i.test(x.group)));
+  if (wikiGroups.length) parts.push(h('div.htg-grp', h('h3.sub.htg-h', 'Other sources (wiki)'),
     stamp('FFBE Wiki "How to obtain" · drop rates not published by the game', '2026-11-30'),
-    g.wiki.map(grp => h('div.wgrp', h('h4.wsub', grp.group),
+    wikiGroups.map(grp => h('div.wgrp', h('h4.wsub', grp.group),
       grp.lines.length ? h('ul.wl', fold(grp.lines.map(l => h('li', l)), 10, 'places')) : null,
       grp.table ? h('div.tbl-wrap', h('table.tbl.wtbl', grp.table.head ? h('thead', h('tr', grp.table.head.map(c => h('th', { scope: 'col' }, c)))) : null,
         h('tbody', grp.table.rows.map(r => h('tr', r.map(c => h('td', c))))))) : null))));
   const partsIn = parts.filter(Boolean);
   secs.push(section('how', 'How to get', 'nv',
-    partsIn.length ? [why(off ? `Everywhere the offline app gives ${d.name}: its own summons, shops, bundles and rewards first, then the shops, events, quests and crafting it keeps from the original game.` : `Every recorded way to get ${d.name}: exchange shops, events, published rates, quests, crafting and trust rewards, then the wiki's notes. Tap a card for its page.`), partsIn]
-      : h('p.ab-t', off ? `No source in the offline app is recorded for ${d.name}.` : 'No source is recorded for this entry in the datamine or the wiki. It may have come from a bundle, a login reward, or content that was never released on this server.')));
+    partsIn.length ? [why(off ? `Everywhere the offline app gives ${title}: its own summons, shops, bundles and rewards first, then the shops, events, quests and crafting it keeps from the original game.` : `Every recorded way to get ${title}: exchange shops, events, published rates, quests, crafting and trust rewards, then the wiki's notes. Tap a card for its page.`), partsIn]
+      : h('p.ab-t', off ? `No source in the offline app is recorded for ${title}.` : 'No source is recorded for this entry in the datamine or the wiki. It may have come from a bundle, a login reward, or content that was never released on this server.')));
 
   /* used for */
   const uses = [];
-  // a ticket or coin is spent on summon banners, not in a shop: on the Exvius Offline side, the offline banners that cost it
+  // an offer without an item page: a recipe shows the item it crafts, a unit or vision card its own icon (tools/item-extras.mjs)
+  const buyLink = x => {
+    if (x.key) return itemLink(R(x.key), x.name);
+    if (x.type === 'RECIPE' && x.crafts) return h('a.ilink', { href: `#/item/${x.crafts}` }, itemIcon(R(x.crafts), 28), h('span.xt', 'Recipe'), h('span', x.name));
+    if (x.type === 'LAPIS') return h('span.ilink.dead', img(G.cfg.currency.premium.icon, '', { w: 28, h: 28, cls: 'ic' }), h('span', x.name));
+    const un = x.type !== 'UNIT' ? null : (x.id && (unitsIdx.find(y => y.id === x.id) || unitsIdx.find(y => y.id.slice(0, -2) === x.id.slice(0, -2))))
+      || unitsIdx.find(y => y.name?.toLowerCase() === (x.name || '').toLowerCase()) || null;
+    if (un) return h('a.ilink', { href: `#/unit/${un.id}` }, un.icon ? img(un.icon, '', { w: 42, h: 28, cls: 'uic' }) : null, h('span', x.name));
+    const vc = x.type !== 'VISIONCARD' ? null : vcIdx.find(y => y.id === x.id) || vcIdx.find(y => y.name?.toLowerCase() === (x.name || '').toLowerCase()) || null;
+    if (vc) return h('a.ilink', { href: `#/vc/${vc.id}` }, vc.icon ? img(vc.icon, '', { w: 21, h: 28, cls: 'ic vcic' }) : null, h('span', x.name));
+    // last: the wiki icon of a key item or a material unit with no record of its own
+    if (x.icon) return h('span.ilink.dead', img(x.icon, '', { w: 28, h: 28, cls: 'ic' }), h('span', x.name));
+    return h('span.ilink.dead', h('span.xt', x.type === 'UNIT' ? 'Unit' : x.type === 'VISIONCARD' ? 'Vision Card' : x.type.toLowerCase()), h('span', x.name));
+  };
+  // a ticket is redeemed on summon banners, not in a shop: on the Exvius Offline side, the offline banners whose cost is
+  // this item; on the official side, the wiki's own "Usage" lines
   if (off) {
     const [usesIdx, bIdx] = await Promise.all([load('data/offline/item-uses.json'), load('data/offline/banners-index.json')]);
     const banners = usesIdx?.[key] || [];
@@ -266,11 +319,12 @@ export async function itemView(key) {
     if (banners.length) uses.push(section('usage', `Where to use it (${banners.length})`, 'cyan',
       why('The Exvius Offline summon banners that take it. Tap one for its pool and rates.'),
       h('ul.xlist', fold(banners.map(([id, name, n]) => h('li.xrow', h('a.ilink', { href: `#/banner/eo-${id}` }, bArt(id) ? img(bArt(id), '', { w: 86, h: 32, cls: 'bthumb' }) : null, h('span', name)), h('span.xprice', h('b.num', `×${fmt.num(n)}`), ' per summon'))), 10, 'banners'))));
-  }
+  } else if (d.usage?.length) uses.push(section('usage', 'What it is for', 'cyan',
+    h('ul.wl', d.usage.map(l => h('li', l))), h('p.dim.small', 'From the item\'s wiki page.')));
   if (u.exchangesFor?.length) uses.push(section('buys', `What it buys (${u.exchangesFor.length})`, 'gold',
     h('p.why', 'This is a shop currency. Everything its shop offered, cheapest first. ', h('a', { href: `#/shop/${key}` }, 'Open the shop page')),
     h('ul.xlist', fold([...u.exchangesFor].sort((a, b) => (a.server === b.server ? a.price - b.price : a.server === 'GL' ? -1 : 1)).map(x => h('li.xrow',
-      x.key ? itemLink(R(x.key), x.name) : h('span.ilink.dead', h('span.xt', x.type === 'UNIT' ? 'Unit' : x.type === 'VISIONCARD' ? 'Vision Card' : x.type.toLowerCase()), h('span', x.name)),
+      buyLink(x),
       h('span.xprice', h('b.num', fmt.num(x.price)), x.amount > 1 ? ` · ×${fmt.num(x.amount)}` : ''), x.server === 'JP' ? pill('JP', 'red') : null)), 15, 'offers'))));
   if (u.awaken?.length) uses.push(section('awaken', 'Awakening', 'violet',
     why(`Units that need it to awaken. ${u.awakenTotal > u.awaken.length ? `Showing ${u.awaken.length} of ${fmt.num(u.awakenTotal)}.` : ''}`),
@@ -290,18 +344,18 @@ export async function itemView(key) {
 }
 
 function countWays(g) {
-  return (g.exchange?.length || 0) + (g.eventTotal || 0) + (g.missionTotal || 0) + (g.recipes?.length || 0) + (g.trust?.length || 0) + (g.rates?.length || 0) + (g.wiki?.reduce((s, x) => s + x.lines.length + (x.table?.rows.length || 0), 0) || 0);
+  return (g.exchange?.length || 0) + (g.eventTotal || 0) + (g.missionTotal || 0) + (g.recipes?.length || 0) + (g.trust?.length || 0) + (g.convert?.length ? 1 : 0) + (g.rates?.length || 0) + (g.wiki?.reduce((s, x) => s + x.lines.length + (x.table?.rows.length || 0), 0) || 0);
 }
 function waysLine(g) {
   return [g.exchange?.length && `${g.exchange.length} shop${g.exchange.length > 1 ? 's' : ''}`, g.missionTotal && `${fmt.num(g.missionTotal)} quest reward${g.missionTotal > 1 ? 's' : ''}`,
-    g.eventTotal && `${fmt.num(g.eventTotal)} event${g.eventTotal > 1 ? 's' : ''}`, g.recipes?.length && 'craftable', g.trust?.length && 'trust reward', g.wiki?.length && 'wiki places'].filter(Boolean).join(' · ') || 'none recorded';
+    g.eventTotal && `${fmt.num(g.eventTotal)} event${g.eventTotal > 1 ? 's' : ''}`, g.recipes?.length && 'craftable', g.trust?.length && 'trust reward', g.convert?.length && 'fragment conversion', g.wiki?.length && 'wiki places'].filter(Boolean).join(' · ') || 'none recorded';
 }
 function fmtTime(s) {
   if (s >= 3600) return `${Math.round(s / 360) / 10} h`;
   if (s >= 60) return `${Math.round(s / 60)} min`;
   return `${s} s`;
 }
-function equipStats(e) {
+function equipStats(e, wearer) {
   const st = e.stats || {};
   const main = ['HP', 'MP', 'ATK', 'DEF', 'MAG', 'SPR'].filter(k => st[k]);
   const extra = [];
@@ -310,7 +364,7 @@ function equipStats(e) {
   if (st.element_inflict) extra.push(`Element: ${[].concat(st.element_inflict).join(', ')}`);
   if (e.variance) extra.push(`Damage range ${Math.round(e.variance[0] * 100)}%–${Math.round(e.variance[1] * 100)}%`);
   if (e.accuracy) extra.push(`Accuracy +${e.accuracy}%`);
-  if (e.requirements) extra.push(`Requires: ${[].concat(e.requirements).join(' ')}`);
+  if (e.requirements) extra.push(`Can only be worn by: ${wearer}`);
   return h('div.estats', main.map(k => h('span.es', h('span.es-k', k), h('b', `+${st[k]}`))), extra.length ? h('p.dim', extra.join(' · ')) : null);
 }
 

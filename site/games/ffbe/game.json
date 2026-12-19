@@ -23,6 +23,14 @@
     ],
     "source": "Gematsu, Aug 2024 and Aug 2025 end-of-service reports"
   },
+  "recipeIcons": {
+    "_about": "The game's recipe-book icons (cdn dump: recipe_item / weapon / armor / accessary / skill), shown beside a recipe that has no book record of its own, by the kind of thing it crafts.",
+    "item": "assets/icons/cdn-recipe_item.png",
+    "weapon": "assets/icons/cdn-recipe_weapon.png",
+    "armor": "assets/icons/cdn-recipe_armor.png",
+    "accessory": "assets/icons/cdn-recipe_accessary.png",
+    "materia": "assets/icons/cdn-recipe_skill.png"
+  },
   "kindIcons": { "item": "assets/img/nav-items.webp", "equip": "assets/img/equip-sword.webp", "materia": "assets/icons/m504030030.webp", "currency": "assets/img/icon-trust-coin.webp" },
   "currency": {
     "premium": {
