@@ -2762,3 +2762,20 @@ a.sk-link { color: inherit; text-decoration: none; } a.sk-link:hover, a.sk-link:
 .test-sum { font-size: 15px; margin: 6px 0; } .test-sum b { color: var(--gold-hi, var(--text)); }
 .test-tbl td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .test-tbl td.small { line-height: 1.45; }
+/* the whole party's gear: what changed for the party, the job chips, and how the party works */
+.tg-adj { display: inline-block; margin-left: .5em; padding: 0 .45em; border-radius: 999px; font-size: .72em; font-weight: 700; letter-spacing: .02em; color: var(--gold, #f5c451); border: 1px solid color-mix(in srgb, var(--gold, #f5c451) 55%, transparent); vertical-align: middle; }
+.tg-roles { display: flex; flex-wrap: wrap; align-items: center; gap: .4em; margin: .4em 0; }
+.tg-plan { margin: .2em 0 .4em; }
+.tg-party { margin: .6em 0 1em; padding: .7em .9em; border-radius: 12px; background: color-mix(in srgb, currentColor 5%, transparent); }
+.tg-plist { margin: .3em 0 .5em; padding-left: 1.1em; }
+.tg-plist li { margin: .2em 0; }
+/* folding a section away: the button at the end of its heading (views.js foldButton); folded, only the heading shows */
+.sh::after { order: 1; }
+.sec-fold { order: 2; flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; margin: -6px -6px -6px 0; border: 0; border-radius: 8px; background: none; color: var(--tone, var(--cyan-hi)); cursor: pointer; }
+.sec-fold:hover { background: rgba(255, 255, 255, .07); }
+.sec-fold:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.sec-chev { width: 10px; height: 10px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; rotate: 45deg; translate: 0 -2px; transition: rotate .15s; }
+.sec.folded .sec-chev { rotate: -45deg; translate: -2px 0; }
+.sec.folded > :not(.sh) { display: none !important; }
+.sec.folded > .sh { margin-bottom: 0; }
+@media (prefers-reduced-motion: reduce) { .sec-chev { transition: none; } }

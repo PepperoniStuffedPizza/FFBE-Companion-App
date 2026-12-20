@@ -153,6 +153,7 @@ function jumpBar(items) {
   };
   const links = items.map(([id, label]) => h('a.jump', { href: `#${id}`, 'data-id': id, onclick(e) {
     e.preventDefault();
+    foldSec(document.getElementById(id), false); // a folded section opens when its tab is pressed
     mark(id); lockUntil = Date.now() + 1200;
     document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   } }, label));
@@ -162,6 +163,7 @@ function jumpBar(items) {
     // the page is attached only after its data loads: wait for it before looking the sections up
     if (!bar.isConnected) { if (tries++ < 600) requestAnimationFrame(start); return; }
     const present = items.map(([id]) => document.getElementById(id)).filter(Boolean);
+    present.forEach(foldButton);
     // "at the end": the lowest section's bottom edge is on screen (scrollHeight can overstate what scrolls)
     const lowest = present.reduce((a, s) => (!a || s.getBoundingClientRect().top > a.getBoundingClientRect().top ? s : a), null);
     const bottom = () => !!lowest && lowest.getBoundingClientRect().bottom <= innerHeight + 2;
@@ -182,6 +184,28 @@ function jumpBar(items) {
   };
   requestAnimationFrame(start);
   return bar;
+}
+
+/* ---------- folding a section away (the sections a jump bar points to) ----------
+   A button at the end of the section's heading hides everything under the heading; the page remembers it per kind of
+   page and section (folding "Gear" on the Team Builder folds it there next time, on a unit page every unit's). */
+const foldKey = sec => `${(location.hash.split(/[/?]/)[1] || 'home')}:${sec.id}`;
+function foldSec(sec, on) {
+  if (!sec?.classList.contains('sec')) return;
+  sec.classList.toggle('folded', on);
+  sec.querySelector(':scope > .sh .sec-fold')?.setAttribute('aria-expanded', String(!on));
+  const f = { ...store.get('folds', {}) };
+  if (on) f[foldKey(sec)] = 1; else delete f[foldKey(sec)];
+  store.set('folds', f);
+}
+function foldButton(sec) {
+  const head = sec.querySelector(':scope > .sh');
+  if (!sec.classList.contains('sec') || !head || head.querySelector('.sec-fold')) return;
+  const title = head.textContent.trim();
+  const b = h('button.sec-fold', { type: 'button', 'aria-expanded': 'true', 'aria-controls': sec.id, 'aria-label': `Fold or open ${title}`, title: 'Fold or open this section',
+    onclick() { foldSec(sec, !sec.classList.contains('folded')); } }, h('span.sec-chev', { 'aria-hidden': 'true' }));
+  head.append(b);
+  if (store.get('folds', {})[foldKey(sec)]) { sec.classList.add('folded'); b.setAttribute('aria-expanded', 'false'); }
 }
 
 function favButton(kind, id, name) {

@@ -110,7 +110,8 @@ export async function formSlots(members, unitOf) {
 }
 // gear per member. owned only: the optimizer over what is free, unit by unit. addMissing: the cards' own sets (shown),
 // owned copies first, the rest added (known ids only). Returns { members: [{ …, set: { slot: item } , added: Set }], add }
-export function planGear({ members, items, fight, P, stock, known, addMissing, shown }) {
+// opts: each unit's party plan for the optimizer ({ role, boost } by unit id), so owned-only gear aims at the same job
+export function planGear({ members, items, fight, P, stock, known, addMissing, shown, opts }) {
   const left = new Map(stock), add = {}, ok = x => (x.key[0] === 'e' ? known.equip : known.materia).has(x.key.slice(1));
   const out = [];
   for (const { m, copy, sameForm } of members) {
@@ -118,7 +119,7 @@ export function planGear({ members, items, fight, P, stock, known, addMissing, s
     if (addMissing && shown?.get(m.id)) set = { ...shown.get(m.id) };
     else {
       const pool = items.filter(x => (left.get(x.key) || 0) > 0 && ok(x));
-      set = { ...optimize(m, fight, pool, passivesOf(P, m.id, m.tier), { have: key => left.get(key) || 0 }).set };
+      set = { ...optimize(m, fight, pool, passivesOf(P, m.id, m.tier), { ...(opts?.get(m.id) || {}), have: key => left.get(key) || 0 }).set };
     }
     // fewer materia slots on this copy: the last ones stay empty
     for (const k of ['M1', 'M2', 'M3', 'M4'].slice(copy.slots)) delete set[k];
@@ -198,7 +199,7 @@ export async function openExport(ctx) {
     let deck = (empty || view.decks.at(-1))?.id ?? 0, addMissing = false;
     const out = h('div');
     const draw = () => {
-      const plan = planGear({ members, items: ctx.items, fight: ctx.fight, P: ctx.P, stock, known, addMissing, shown });
+      const plan = planGear({ members, items: ctx.items, fight: ctx.fight, P: ctx.P, stock, known, addMissing, shown, opts: new Map((ctx.cards || []).map(c => c.gearSet).filter(g => g?.opt).map(g => [g.id, g.opt])) });
       const order = plan.members, leadIdx = Math.max(0, order.findIndex(x => x.m.id === ctx.leadId));
       const next = A.writeParty(s, { deck, lead: leadIdx, members: order.map(x => ({ iid: x.copy.iid, slots: x.copy.slots, set: Object.fromEntries(Object.entries(x.set).map(([k, v]) => [k, v.key])) })), add: plan.add });
       const issues = A.checkState(next, s, known);

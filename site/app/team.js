@@ -13,7 +13,7 @@ import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped, isOffline } from './offline.js';
-import { gearData, gearCards, gearList, fightOf, passivesData, damageEstimate, CHAIN } from './teamgear.js';
+import { gearData, gearCards, gearList, fightOf, passivesData, damageEstimate, CHAIN, partyPlan, planChanges, ROLE_WORDS, lower } from './teamgear.js';
 import { openExport } from './teamsave.js';
 import { rulesData, ruleOf, barred, problems, rankIn } from './partyrules.js';
 
@@ -450,6 +450,7 @@ export async function teamView() {
     noRes: pick('nr') !== '0', // leave out units marked as reserves
     byDate: pick('od') !== '0', // with an event: only units out by its start date
     gearDate: pick('gd') !== '0', // with an event: only equipment and materia out by its start date
+    gearRole: {}, // the job each unit is geared for, when the user picked one (member key -> role)
     // the party leader (a slot, 0-4), whose leader skill the party gets; null = the first member with a leader skill
     lead: /^[0-9]$/.test(pick('ld') || '') ? +pick('ld') : null,
     // the event's missions to build for (indexes into its missions list)
@@ -1377,13 +1378,19 @@ export async function teamView() {
     ta.remove(); return ok;
   }
   // the damage estimate against one boss of the fight (teamgear.js damageEstimate): per turn, turns to kill, and why
-  function drawEstimate(cards, c) {
+  // the estimate against the boss chosen (the one with the most HP at first), or null with no boss
+  function estOf(cards, c) {
     const bosses = EV ? bossesNow() : [];
-    if (!bosses.length) { put(estEl); return; }
+    if (!bosses.length) return null;
     if (st.eb == null || !bosses[st.eb]) st.eb = bosses.reduce((bi, b, i) => ((+b.hp || 0) > (+bosses[bi].hp || 0) ? i : bi), 0);
     const boss = bosses[st.eb], pd = partyDmg(party(), c);
     const elOf = m => { const r = pd.rows.find(x => x[0] === m); const el = r?.[2] || null; return [el, el && pd.imp[el] ? pd.imp[el][0] : 0]; };
-    const E = damageEstimate(cards.map(x => x.dmgIn).filter(Boolean), boss, elOf);
+    return { E: damageEstimate(cards.map(x => x.dmgIn).filter(Boolean), boss, elOf), boss, bosses };
+  }
+  function drawEstimate(cards, c) {
+    const got = estOf(cards, c);
+    if (!got) { put(estEl); return; }
+    const { E, boss, bosses } = got;
     const n = v => fmt.compact(Math.round(v));
     const pick = bosses.length > 1 ? h('div.fg-chips', { role: 'group', 'aria-label': 'Boss' }, bosses.map((b, i) => h('button.chip', { type: 'button', 'aria-pressed': String(i === st.eb), onclick() { st.eb = i; drawEstimate(cards, c); } }, b.name))) : null;
     const who = x => (x ? ` (${x.who}'s ${x.sk})` : '');
@@ -1466,10 +1473,57 @@ export async function teamView() {
     // Exvius Offline side with a save imported: write this party and its gear into the save (teamsave.js)
     const exportBtn = readAccount() && cards.some(x => x.gearSet && !x.gearSet.friend) ? h('button.btn.sm.tg-copy', { type: 'button', onclick: () =>
       openExport({ party: ms, leadId: (leadM && ms.includes(leadM) ? leadM : ms.find(x => !x.friend))?.id, items, fight, P, cards }) }, 'Export to save…') : null;
+    const fine = h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
+      'and it leaves out espers, gear enhancements and conditions other than the weapon held. The unit\'s own passives are counted first. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit. ',
+      'Each unit is geared on its own first; then the party is counted (who covers, heals and resists what, and who deals the damage) and the sets are adjusted for what the party lacks.');
     drawEstimate(cards, c);
-    put(gearEl, intro, toggle, h('div.tg-acts', copyBtn, exportBtn), cards,
-      h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
-        'and it leaves out espers, gear enhancements and conditions other than the weapon held. The unit\'s own passives are counted first. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
+    put(gearEl, intro, toggle, h('div.tg-acts', copyBtn, exportBtn), cards, h('p.dim.small', 'Adjusting the gear for the whole party…'), fine);
+    // the second pass: the party plan (teamgear.js partyPlan) from these sets and the estimate; units it changes are geared
+    // again (one at a time, the page stays responsive), the rest keep their set and gain the job chips
+    await new Promise(res => setTimeout(res, 0));
+    if (run !== gearRun) return;
+    const { plan, notes } = partyPlan(cards, fight, estOf(cards, c)?.E || null, st.gearRole);
+    const cards2 = [];
+    for (let i = 0; i < ms.length; i++) {
+      const m = ms[i], pl = plan[m.key];
+      if (!pl) { cards2.push(cards[i]); continue; }
+      pl.pickRole = role => { st.gearRole[m.key] = role; drawGear(c); };
+      const k = `${m.id}~${m.tier}~${sig}~${JSON.stringify([pl.role, pl.boost])}`;
+      if (!planChanges(pl)) pl.reuse = cards[i].r;
+      if (pl.reuse) { cards2.push(gearCards([m], fight, items, cut, P, plan)[0]); continue; }
+      if (!gearCache.has(k)) {
+        gearCache.set(k, gearCards([m], fight, items, cut, P, plan)[0]);
+        await new Promise(res => setTimeout(res, 0));
+        if (run !== gearRun) return;
+      }
+      const card = gearCache.get(k);
+      // a cached card was drawn with an older plan object: keep its set, draw it again with this one (the chips' callbacks)
+      pl.reuse = card.r; cards2.push(gearCards([m], fight, items, cut, P, plan)[0]);
+    }
+    if (run !== gearRun) return;
+    cards.splice(0, cards.length, ...cards2); // the copy and export buttons read the cards
+    drawEstimate(cards2, c);
+    put(gearEl, intro, toggle, partyNote(cards2, plan, notes, fight), h('div.tg-acts', copyBtn, exportBtn), cards2, fine);
+  }
+  // how the party works together: each member's job, what it brings for this fight, its share of the damage, and what the
+  // gear does for the party's gaps
+  function partyNote(cards, plan, notes, fight) {
+    const E = estOf(cards, ctxNow(needsNow()))?.E, lines = [];
+    const FAMS = ['ptank', 'mtank', 'heal', 'mitig', 'breaks', 'buffs', 'imperil', 'dispel', 'status', 'raise', 'elres', 'guard'];
+    for (const x of cards.map(cd => cd.party).filter(Boolean)) {
+      const m = x.m, pl = plan[m.key], row = E?.rows.find(r => r.m === m);
+      const brings = FAMS.filter(f => (m.p.lv[f] || 0) >= 2).map(f => lower(fam(f).label));
+      const share = row && E.total ? Math.round(100 * row.per / E.total) : null;
+      lines.push(h('li', h('b', m.name), m.friend ? h('span.dim', ' (friend)') : null, ` · ${ROLE_WORDS[x.role]}`,
+        pl && pl.role !== pl.base ? h('span.dim', ` (geared for this instead of ${ROLE_WORDS[pl.base].toLowerCase()}${pl.because ? `: ${pl.because}` : st.gearRole[m.key] ? ': your choice' : ''})`) : null,
+        brings.length ? `: ${brings.slice(0, 4).join(', ')}` : '', share != null ? ` · ${share}% of the damage` : ''));
+    }
+    // the gaps the gear fills, and who now covers them
+    const gaps = new Map();
+    for (const [k, pl] of Object.entries(plan)) for (const w of pl.why) { if (!gaps.has(w)) gaps.set(w, []); gaps.get(w).push(cards.find(cd => cd.party?.m.key === k)?.party.m.name); }
+    return h('div.tg-party', h('h3.sub', 'How the party works'), h('ul.tg-plist', lines),
+      gaps.size ? h('p.small', h('span.dim', 'The gear makes up for: '), [...gaps].map(([w, who], i) => [i ? ' · ' : '', `${w}: ${who.filter(Boolean).join(', ')}`])) : null,
+      notes.length ? h('p.small.dim', notes.join(' ')) : null);
   }
 
   /* ---------- assemble ---------- */

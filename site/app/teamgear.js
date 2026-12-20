@@ -171,11 +171,11 @@ function evaluate(rest, x, wpn, shield, U) {
     const r = fx(`r~${e}`), sh = elShare(f, e, role);
     // a tank: 100% shuts the element out (a step worth reaching), and up to 150% is a buffer against the boss's imperil
     v += role === 'tank' ? sh * (0.6 * Math.min(100, r) / 100 + (r >= 100 ? 0.25 : 0) + 0.1 * Math.max(0, Math.min(150, r) - 100) / 50)
-      : 0.4 * sh * Math.min(100, r) / 100;
+      : 0.4 * sh * Math.min(100, r) / 100 * (U.boost?.res?.[e] || 1);
   }
   // a tank keeps enough HP, DEF and SPR for the hits resistance doesn't stop (optimize: floor)
   if (U.floor) for (const s of ['HP', 'DEF', 'SPR']) if (U.floor[s] > 0 && tot[s] < U.floor[s]) v -= 40 * (1 - tot[s] / U.floor[s]) * (s === 'HP' ? 1 : s === 'DEF' ? f.phys : 1 - f.phys);
-  for (const a of f.ails) v += 0.06 * Math.min(100, fx(`a~${a}`)) / 100;
+  for (const a of f.ails) v += 0.06 * Math.min(100, fx(`a~${a}`)) / 100 * (U.boost?.ail?.[a] || 1);
   v += Math.min(100, fx('evP')) / 100 * f.phys * (role === 'tank' ? 0.6 : 0.2) + Math.min(100, fx('evM')) / 100 * (1 - f.phys) * (role === 'tank' ? 0.4 : 0.15);
   const tgt = fx('tgt');
   v += role === 'tank' ? 0.002 * tgt : tgt > 0 ? -0.001 * tgt : -0.0005 * tgt;
@@ -189,7 +189,7 @@ function evaluate(rest, x, wpn, shield, U) {
   v += (role === 'tank' ? 0.002 : role === 'phys' ? 0.001 : 0) * Math.min(100, fx('ctr')) * f.phys;
   v += (role === 'tank' ? 0.001 : 0.0005) * Math.min(100, fx('guts'));
   const au = k => (fx(`au~${k}`) > 0 ? 1 : 0);
-  v += (role === 'tank' ? 0.08 : 0.03) * (au('protect') * f.phys + au('shell') * (1 - f.phys)) + (role === 'tank' ? 0.05 : 0.03) * au('regen')
+  v += (role === 'tank' ? 0.08 : 0.03) * (au('protect') * f.phys + au('shell') * (1 - f.phys)) + (role === 'tank' ? 0.05 : 0.03) * (U.boost?.regen || 1) * au('regen')
     + (role === 'mag' || role === 'heal' ? 0.06 : role === 'hybrid' ? 0.03 : 0) * au('faith') + (role === 'phys' ? 0.06 : role === 'hybrid' ? 0.03 : 0) * au('bravery');
   return { v, tot };
 }
@@ -206,7 +206,10 @@ export function optimize(m, f, items, pas = {}, o = {}) {
   const ofSlot = { weapon: mine.filter(x => x.slot === 'Weapon' && can.has(x.type)), shield: mine.filter(x => x.slot === 'Shield' && can.has(x.type)),
     Head: mine.filter(x => x.slot === 'Head' && can.has(x.type)), Body: mine.filter(x => x.slot === 'Body' && can.has(x.type)),
     acc: mine.filter(x => x.slot === 'Accessory'), mat: mine.filter(x => x.slot === 'Materia') };
-  const role = roleOf(m), U = { m, f, role, w: weights(role, m, f), pas, noRes: !!o.noRes, floor: o.floor || null };
+  // o.role: the job to gear it for (the party plan, or the user's choice); o.boost: what the rest of the party needs more of
+  const role = o.role || roleOf(m), w = { ...weights(role, m, f) };
+  for (const [k, v] of Object.entries(o.boost?.w || {})) w[k] = (w[k] || 0) + v;
+  const U = { m, f, role, w, pas, noRes: !!o.noRes, floor: o.floor || null, boost: o.boost || null };
   const innateDW = (m.u.kit || []).includes('trait|Dual Wield') || !!pas.dw;
   // mode: 'shield' (a shield or nothing in the left hand), 'free' (left hand kept empty: doublehand), 'dual' (two weapons)
   // grant: the item that lets a unit without the trait hold two weapons (kept in its slot for that try)
@@ -352,11 +355,13 @@ function fxWords(fx, U, f) {
 // out by the cutoff? Item dates are Global dates: a Japan event compares them a year earlier (Japan ran about a year ahead)
 export const gearOut = (x, cut) => !cut || !x.date || (cut.jp ? `${+x.date.slice(0, 4) - 1}${x.date.slice(4)}` : x.date) <= cut.date;
 // P: the passives file (passivesData)
-export function gearCards(party, fight, items, cut, P = {}) {
+// plan: the party plan (partyPlan) by member key: { role, boost, prev (the first pass's set), roles (the jobs it can be geared
+// for), pickRole(role) (the user's choice) }; without one, each unit is geared on its own
+export function gearCards(party, fight, items, cut, P = {}, plan = {}) {
   const pool = items.filter(x => gearOut(x, cut));
   return party.map(m => {
-    const pas = passivesOf(P, m.id, m.tier);
-    const r = optimize(m, fight, pool, pas);
+    const pas = passivesOf(P, m.id, m.tier), pl = plan[m.key] || null, opt = pl ? { role: pl.role, boost: pl.boost } : {};
+    const r = pl?.reuse || optimize(m, fight, pool, pas, opt); // reuse: the first pass's set, where the plan changes nothing
     const wpn = [r.set.R, r.set.L].filter(y => y && y.slot === 'Weapon'), its = SLOTS.map(([k]) => r.set[k]).filter(Boolean);
     const U = { m, f: fight, role: r.role, w: weights(r.role, m, fight), pas, set: { its, wpn } };
     const { on } = condFx(its, wpn, pas, m.key);
@@ -370,12 +375,16 @@ export function gearCards(party, fight, items, cut, P = {}) {
       const x = r.set[k];
       return h('tr', h('th', { scope: 'row' }, label, k === r.locked ? h('span.dim.small', ' (for dual wield)') : null),
         h('td', x ? h('a.ilink', { href: `#/item/${x.key}` }, itemIcon({ icon: x.icon, category: x.slot }, 28), h('span', x.name)) : h('span.dim', k === 'L' && wpn.length === 1 && !r.dual ? 'Empty (one weapon)' : 'Nothing better'),
+          pl?.prev && (pl.prev[k]?.key || null) !== (x?.key || null) ? h('span.tg-adj', { title: pl.prev[k] ? `Was ${pl.prev[k].name} before the party was counted` : 'Empty before the party was counted' }, 'Adjusted for the party') : null,
           x ? h('p.tg-why', reasons(x, U, fight, wpn).join(' · ') || h('span.dim', 'Small all-round gain')) : null,
           r.alts[k]?.length ? h('p.tg-alt.dim', 'Also good: ', r.alts[k].map(a => a.x.name).join(', ')) : null),
         h('td.tg-date.dim', x?.date ? `${x.est ? '~' : ''}${fmt.date(x.date, true)}` : ''));
     };
     const card = h('details.tgear', h('summary', h('b', m.name), m.friend ? h('span.dim', ' (friend)') : null, h('span.tg-role', ` · ${ROLE_WORDS[r.role]}`),
       h('span.tg-sum.dim', ` · ${main} ${fmt.num(Math.round(r.tot[main] || 0))}${kill ? ` · +${kill}% vs ${fight.races.join(', ')}` : ''}${res.length ? ` · ${res.map(([e, v]) => `${elLabel(e)} ${v}%`).join(', ')}` : ''}${r.dual ? ' · two weapons' : ''}`)),
+      pl?.roles?.length > 1 ? h('div.tg-roles', h('span.small.dim', 'Gear it as: '), h('div.fg-chips', { role: 'group', 'aria-label': `Gear ${m.name} as` }, pl.roles.map(x =>
+        h('button.chip.sm', { type: 'button', 'aria-pressed': String(x === r.role), onclick: () => pl.pickRole?.(x) }, ROLE_WORDS[x], x === pl.suggested ? h('span.dim', ' (suggested)') : null)))) : null,
+      pl?.why?.length ? h('p.tg-plan.small', h('span.dim', 'For the party: '), pl.why.join(' · ')) : null,
       h('p.tg-own.small', h('span.dim', 'Its own passives (counted first, so the gear adds to them up to the game\'s caps): '), own.length ? own.join(' · ') : 'none that change gear'),
       h('div.tbl-wrap', h('table.tbl.tg-tbl', h('caption.sr', `Suggested gear for ${m.name}`),
         h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
@@ -383,7 +392,11 @@ export function gearCards(party, fight, items, cut, P = {}) {
     // what the damage estimate needs: the stats with this gear and its passives, and the killers on each of the fight's races
     card.dmgIn = { m, role: r.role, tot: r.tot, kil: Object.fromEntries(fight.races.map(rc => [rc, [Math.min(300, total(`kP~${rc}`)), Math.min(300, total(`kM~${rc}`))]])) };
     // what the card suggests, for the copy button (gearList)
-    card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean), set: r.set, id: m.id };
+    card.r = r;
+    card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean), set: r.set, id: m.id, opt };
+    // what the party plan reads: its job, and its resistance to the fight's elements and ailments with this gear
+    card.party = { m, role: r.role, set: r.set, res: Object.fromEntries(Object.keys(fight.els).map(e => [e, Math.min(100, total(`r~${e}`))])),
+      ail: Object.fromEntries(fight.ails.map(a => [a, Math.min(100, total(`a~${a}`))])) };
     return card;
   });
 }
@@ -454,3 +467,87 @@ export function damageEstimate(ins, boss, elOf) {
     src: { ATK: srcOf(ins, R, 'bATK', 'sATK'), MAG: srcOf(ins, R, 'bMAG', 'sMAG'), DEF: srcOf(ins, R, 'kDEF', 'sDEF'), SPR: srcOf(ins, R, 'kSPR', 'sSPR') } };
 }
 
+
+/* ---------- the whole party's gear (2026-12-20) ----------
+   The first pass gears each unit on its own. partyPlan reads that pass and the damage estimate, then says what each member
+   should be geared for in a second pass:
+   - a damage dealer whose share of the party's damage is small here (under a tenth, and under a quarter of the top hitter's)
+     and that has another job at Solid or better (cover, healing, breaks, buffs, imperils…) is geared for that job instead;
+     the user can pick any job the unit can do (userRoles), which always wins
+   - an element the bosses hit everyone with (a tenth or more of the damage) that no member's skill resists for the party, and
+     fewer than half the non-tanks resist from gear: their resistance to it counts three times as much
+   - an ailment the bosses use that nobody cures or prevents: resistance to it counts five times as much
+   - no Solid healer: more HP for everyone, and auto-Regen counts double
+   - no Solid cover against bosses that hit single targets: the others want a little more DEF / SPR
+   The friend's unit brings its own gear, so it gets no plan (its skills still count for the party). */
+// a job's name inside a sentence: "Breaks" -> "breaks", but "DEF / SPR buffs" and "LB support" keep their capitals
+export const lower = t => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
+const SUPPORT_FAMS = ['breaks', 'buffs', 'imperil', 'dispel', 'mitig', 'status', 'guard', 'elres', 'killers'];
+const DMG = new Set(['phys', 'mag', 'hybrid']);
+export function rolesFor(m) {
+  const lv = m.p.lv, out = [];
+  const base = roleOf(m);
+  if (DMG.has(base)) out.push(base);
+  else if (Math.max(lv.pdps || 0, lv.mdps || 0) >= 1 && m.pow >= 20) out.push(m.p.powP && m.p.powM && Math.min(m.p.powP, m.p.powM) >= 0.8 * Math.max(m.p.powP, m.p.powM) ? 'hybrid' : m.p.powP >= m.p.powM ? 'phys' : 'mag');
+  if (Math.max(lv.ptank || 0, lv.mtank || 0) >= 2) out.push('tank');
+  if ((lv.heal || 0) >= 2) out.push('heal');
+  out.push('support');
+  return [...new Set(out)];
+}
+// cards: the first pass (gearCards without a plan), est: damageEstimate on it (or null), userRoles: { member key: role }
+export function partyPlan(cards, fight, est, userRoles = {}) {
+  const ins = cards.map(c => c.party).filter(Boolean), ms = ins.map(x => x.m);
+  const plan = {}, notes = [];
+  const lvMax = f => Math.max(0, ...ms.map(m => m.p.lv[f] || 0));
+  const fam = Object.fromEntries((G.cfg.team?.families || []).map(x => [x.id, x.label]));
+  for (const x of ins) {
+    const m = x.m;
+    if (m.friend) continue;
+    const roles = rolesFor(m), base = x.role;
+    let suggested = base, because = '';
+    const row = est?.rows?.find(r => r.m === m);
+    if (DMG.has(base) && est?.rows?.length >= 2 && est.total > 0) {
+      const share = (row?.per || 0) / est.total, top = est.rows[0].per;
+      if (share < 0.1 && (row?.per || 0) < top / 4) {
+        const lv = m.p.lv, alt = [['tank', Math.max(lv.ptank || 0, lv.mtank || 0)], ['heal', lv.heal || 0], ['support', Math.max(0, ...SUPPORT_FAMS.map(f => lv[f] || 0))]]
+          .filter(([r, l]) => l >= 2 && roles.includes(r)).sort((a, b) => b[1] - a[1])[0];
+        if (alt) {
+          suggested = alt[0];
+          const brings = SUPPORT_FAMS.concat(['ptank', 'mtank', 'heal']).filter(f => (m.p.lv[f] || 0) >= 2).map(f => lower(fam[f] || f));
+          because = `its damage is ${Math.round(share * 100)}% of the party's here${row && row.elF < 1 ? ` (the boss resists ${elLabel(row.el)})` : ''}, so it is geared for its ${brings.slice(0, 3).join(', ') || ROLE_WORDS[alt[0]].toLowerCase()} instead`;
+        }
+      }
+    }
+    // the other way round: a unit geared for support, cover or healing that deals the most of the party's damage here (a
+    // third or more of it), and can be geared for damage, is geared for that
+    if (!DMG.has(base) && est?.rows?.length >= 2 && est.total > 0 && row && row === est.rows[0] && row.per / est.total >= 0.35) {
+      const d = roles.find(r => DMG.has(r));
+      if (d) { suggested = d; because = 'it deals the most of the party\'s damage here'; }
+    }
+    const role = userRoles[m.key] && roles.includes(userRoles[m.key]) ? userRoles[m.key] : suggested;
+    plan[m.key] = { role, suggested, roles, base, because: role === suggested ? because : '', boost: { res: {}, ail: {}, w: {} }, why: [], prev: x.set };
+  }
+  const mine = ins.filter(x => plan[x.m.key]);
+  const roleNow = x => plan[x.m.key].role;
+  // elements nobody's skills resist for the party
+  for (const e of Object.keys(fight.els)) {
+    if (elShare(fight, e, 'phys') < 0.1) continue;
+    const skill = ms.find(m => (m.p.resEl?.[e] || 0) >= 50);
+    if (skill) { notes.push(`${skill.name}'s skills give the party ${elLabel(e)} resistance.`); continue; }
+    const non = mine.filter(x => roleNow(x) !== 'tank'), have = non.filter(x => (x.res[e] || 0) >= 50);
+    if (non.length && have.length < Math.ceil(non.length / 2)) for (const x of non.filter(y => (y.res[e] || 0) < 50)) { plan[x.m.key].boost.res[e] = 3; plan[x.m.key].why.push(`${elLabel(e)} resistance counts more (no one's skills resist it for the party)`); }
+  }
+  // ailments nobody cures or prevents
+  for (const a of fight.ails) {
+    const by = ms.find(m => (m.p.ails || []).includes(a));
+    if (by) continue;
+    for (const x of mine.filter(y => (y.ail[a] || 0) < 100)) { plan[x.m.key].boost.ail[a] = 5; plan[x.m.key].why.push(`${ailLabel(a)} resistance counts more (no one cures or prevents it)`); }
+  }
+  if (fight.any && lvMax('heal') < 2) for (const x of mine) { const b = plan[x.m.key].boost; b.w.HP = (b.w.HP || 0) + (roleNow(x) === 'tank' ? 0.3 : 0.25); b.regen = 2; plan[x.m.key].why.push('more HP and auto-Regen (no strong healer)'); }
+  if (fight.any && Math.max(lvMax('ptank'), lvMax('mtank')) < 2 && (fight.dmgW?.[0] || 0) > 0) for (const x of mine.filter(y => roleNow(y) !== 'tank')) {
+    const b = plan[x.m.key].boost; b.w.DEF = (b.w.DEF || 0) + 0.15 * fight.phys; b.w.SPR = (b.w.SPR || 0) + 0.15 * (1 - fight.phys); plan[x.m.key].why.push('a little more DEF and SPR (no one covers the others)');
+  }
+  return { plan, notes };
+}
+// whether a plan changes anything for a member (a role other than its own, or a boost)
+export const planChanges = p => !!p && (p.role !== p.base || Object.keys(p.boost.res).length || Object.keys(p.boost.ail).length || Object.keys(p.boost.w).length || !!p.boost.regen);

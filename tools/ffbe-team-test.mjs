@@ -500,6 +500,33 @@ await test('gear: the date limit (a Japan event compares Global dates a year ear
   assert.equal(Gr.gearOut(x, { date: '2018-06-01', jp: true }), true);
   assert.equal(Gr.gearOut(x, null), true);
 });
+await test('party plan: a weak hitter with breaks is geared for support, gaps (element, ailment, no healer, no cover) boost the rest, your pick wins', () => {
+  const top = mk('Star Hitter', { powP: 90, lv: { pdps: 3 } }), weak = mk('Breaker', { powP: 50, lv: { pdps: 2, breaks: 3 } }), tank = mk('Wall', { powP: 10, lv: { ptank: 3 } });
+  const f = Gr.fightOf([{ races: [], abil: { n: 4, phys: 3, mag: 1, els: { fire: 2 }, elW: { fire: [1, 1] }, dmgW: [1, 1], ails: ['stop'] } }], {});
+  const card = m => ({ party: { m, role: Gr.roleOf(m), res: { fire: 0 }, ail: { stop: 0 }, set: {} } });
+  const est = { rows: [{ m: top, per: 1000, elF: 1 }, { m: weak, per: 20, elF: 0.5, el: 'fire' }], total: 1020 };
+  const { plan } = Gr.partyPlan([card(top), card(weak), card(tank)], f, est);
+  assert.equal(plan[weak.key].base, 'phys'); assert.equal(plan[weak.key].role, 'support'); assert.match(plan[weak.key].because, /2% of the party's/);
+  assert.equal(plan[top.key].role, 'phys', 'the top hitter stays');
+  assert.ok(plan[weak.key].roles.includes('phys') && plan[weak.key].roles.includes('support'));
+  assert.equal(plan[top.key].boost.res.fire, 3, 'fire: no skill resists it for the party');
+  assert.equal(plan[tank.key].boost.res.fire, undefined, 'the tank has its own rule for resistance');
+  assert.equal(plan[top.key].boost.ail.stop, 5, 'stop: nobody cures or prevents it');
+  assert.ok(plan[top.key].boost.w.HP > 0 && plan[top.key].boost.regen === 2, 'no healer: more HP and Regen');
+  assert.equal(plan[top.key].boost.w.DEF, undefined, 'a tank covers: no extra DEF');
+  // a skill that resists fire for the party, a healer that cures stop: no boosts for those
+  const healer = mk('Healer', { lv: { heal: 3 } }); healer.p.ails = ['stop']; healer.p.resEl = { fire: 50 };
+  const q = Gr.partyPlan([card(top), card(healer), card(tank)], f, null).plan;
+  assert.ok(!q[top.key].boost.res.fire && !q[top.key].boost.ail.stop && !q[top.key].boost.w.HP);
+  assert.equal(Gr.planChanges(q[top.key]), false);
+  // your pick wins over the suggestion
+  assert.equal(Gr.partyPlan([card(top), card(weak), card(tank)], f, est, { [weak.key]: 'phys' }).plan[weak.key].role, 'phys');
+  // the plan reaches the optimizer: geared as a tank, HP and DEF count more than ATK
+  const items = [gi('Big Sword', 'Weapon', 'Sword', { st: [0, 0, 150, 0, 0, 0] }), gi('Heavy Sword', 'Weapon', 'Sword', { st: [1500, 0, 20, 60, 0, 0] })];
+  const h1 = hitter({ name: 'Swapper' });
+  assert.equal(pick(h1, fightW({}), items).R?.name, 'Big Sword');
+  assert.equal(Gr.optimize(h1, fightW({}), items, {}, { role: 'tank' }).set.R?.name, 'Heavy Sword');
+});
 await test('damage estimate: the formula on a mock party (breaks, buffs, killers, element, imperil, level, chain)', () => {
   const unit = (name, raw, stats, kit = []) => { const m = mk(name, { kit }); m.tier = '7'; m.p.stats = stats; m.p.raw = raw; return m; };
   // a physical hitter: 10x a turn over 2 casts, breaks DEF by 50%; a mage: 4x, buffs MAG by 100%
@@ -1116,6 +1143,26 @@ if (process.argv.includes('--browser')) {
     t = await est('&gd=0');
     assert.match(t, /Rush \(your copy doesn't have it\)|your copy doesn't have it\) [^;]*Rush/, t.slice(0, 600)); assert.match(t, /party buff ATK and MAG \+40%/);
     await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
+  });
+  await test('whole-party gear: the party note, job chips that re-gear a unit, and sections that fold and open from their tab', async () => {
+    await p.goto('http://localhost:8765/#/team?u=304000204~6,212001004~6,212000103~6,204000304~6,100006105~6&fr=&ev=eo-772&gd=0'); await p.reload();
+    await p.waitForSelector('.tg-party', { timeout: 90000 });
+    const note = await p.locator('.tg-party').innerText();
+    assert.match(note, /Primm · Magic damage \(geared for this instead of support: it deals the most/);
+    const primm = p.locator('details.tgear').filter({ hasText: 'Primm' }).first();
+    await primm.evaluate(e => (e.open = true));
+    assert.ok(await primm.locator('.tg-adj').count() > 0, 'pieces marked as adjusted for the party');
+    await primm.locator('.tg-roles button', { hasText: 'Support' }).click();
+    await p.waitForFunction(() => /Primm · Support/.test(document.querySelector('.tg-party')?.innerText || ''), null, { timeout: 60000 });
+    assert.match(await p.locator('.tg-party').innerText(), /Primm · Support/);
+    // folding
+    assert.ok(await p.locator('#t-cover .sec-fold').count() === 1);
+    await p.locator('#t-cover .sec-fold').click();
+    assert.ok(await p.locator('#t-cover').evaluate(e => e.classList.contains('folded') && e.offsetHeight < 80));
+    await p.reload(); await p.waitForSelector('#t-cover .sec-fold');
+    assert.ok(await p.locator('#t-cover').evaluate(e => e.classList.contains('folded')), 'remembered');
+    await p.locator('a.jump[data-id="t-cover"]').click();
+    assert.ok(await p.locator('#t-cover').evaluate(e => !e.classList.contains('folded')), 'its tab opens it');
   });
   await test('party cards: what each unit brings, its fit, where it comes from and its six stats; no unit reaches past its card', async () => {
     await go(`ev=${EVS[2]}`); await auto();

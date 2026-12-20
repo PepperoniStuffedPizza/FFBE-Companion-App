@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.54",
+    "date": "2026-12-20",
+    "changes": [
+      "Team Builder gear now looks at the whole party. Each unit is geared on its own first; then the party is counted and the sets are adjusted for what it lacks. An element the bosses hit everyone with that no one's skills resist, an ailment no one cures or prevents, no strong healer (more HP and auto-Regen), or no one to cover (a little more DEF and SPR). Pieces that changed say \"Adjusted for the party\". The first sets show as before, and the adjusted ones follow a moment later.",
+      "Team Builder: a unit whose damage is small in this fight (under a tenth of the party's) but that has another job it does well is geared for that job instead, e.g. breaks, buffs, cover or healing. A support unit that deals the most damage is geared for damage. Each gear card has \"Gear it as\" buttons to pick the job yourself.",
+      "Team Builder: \"How the party works\" above the gear: each member's job, what it brings, its share of the damage, and what the gear makes up for.",
+      "Sections on pages with jump tabs (Team Builder, unit, item, vision card, esper and event pages, and more) fold away with the arrow on their heading; their tab opens them again, and the page remembers what you folded."
+    ]
+  },
+  {
     "version": "1.0.53",
     "date": "2026-12-20",
     "changes": [
