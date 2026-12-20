@@ -92,7 +92,8 @@ function profile(lines) {
   const dmg = { P: [], M: [] }; // [skill, mod, els]
   const selfImbue = new Set(), cover = { P: 0, M: 0 }; // cover: the level of a cover for every ally at once (it also takes party-wide hits)
   let mitPhys = 0, mitMag = 0;
-  const pctTop = { ATK: 0, MAG: 0, DEF: 0, SPR: 0, mitAll: 0 }; // the strongest party buff and enemy break, in %, for the damage estimate
+  const pctTop = { ATK: 0, MAG: 0, DEF: 0, SPR: 0, mitAll: 0 }, srcTop = {}; // the strongest party buff and enemy break, in %, and its skill, for the damage estimate
+  const topPct = (st, p, skill) => { if (p > pctTop[st]) { pctTop[st] = p; srcTop[st] = String(skill).replace(/\|/g, '/'); } };
   for (const { skill, line: raw } of lines) {
     const line = raw.replace(/^\t+/, '').trim();
     const why = `${skill}: ${line}`.slice(0, 160);
@@ -141,13 +142,13 @@ function profile(lines) {
     if ((m = line.match(/^reduce ((?:ATK|DEF|MAG|SPR)(?:(?:,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*) by (\d+)%.*(enemy|enemies)/i))) {
       const p = +m[2], stats = statList(m[1]);
       if (stats.length) set('breaks', lvl(p, 1, 55, 75), why);
-      for (const st of stats) if (st === 'DEF' || st === 'SPR') pctTop[st] = Math.max(pctTop[st], p);
+      for (const st of stats) if (st === 'DEF' || st === 'SPR') topPct(st, p, skill);
     }
     // party buffs
     if (party && (m = line.match(/^increase ((?:ATK|DEF|MAG|SPR)(?:(?:,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*) by (\d+)% for \d+ turns?/i))) {
       const stats = statList(m[1]);
       if (stats.includes('ATK') || stats.includes('MAG')) set('buffs', lvl(+m[2], 1, 100, 200), why);
-      for (const st of stats) if (st === 'ATK' || st === 'MAG') pctTop[st] = Math.max(pctTop[st], +m[2]);
+      for (const st of stats) if (st === 'ATK' || st === 'MAG') topPct(st, +m[2], skill);
       // DEF/SPR buffs: the older way to soften big hits (50% Solid, 100% Strong)
       if (stats.includes('DEF') || stats.includes('SPR')) set('guard', lvl(+m[2], 1, 50, 100) - (stats.includes('DEF') && stats.includes('SPR') ? 0 : 1), why);
     }
@@ -223,8 +224,9 @@ function profile(lines) {
     whyM: tm[1] ? `${tm[0]}: ${tm[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
     els: [...new Set([...elsP, ...elsM])], elsP, elsM, imp, imb: [...imb], kil, own: [...own], ails: [...ails], cast, resEl, party: `${cover.P}${cover.M}`,
     // for the damage estimate: the best attack's multiplier per turn (casts counted), and the party buff, break and
-    // mitigation in %: "rawP|rawM|cast|ATK buff|MAG buff|DEF break|SPR break|mitigation all|physical|magic"
-    raw: [+(tp[1] * Math.min(cast, 3)).toFixed(2), +(tm[1] * Math.min(cast, 3)).toFixed(2), Math.min(cast, 3), pctTop.ATK, pctTop.MAG, pctTop.DEF, pctTop.SPR, pctTop.mitAll, mitPhys, mitMag].join('|'),
+    // mitigation in %: "rawP|rawM|cast|ATK buff|MAG buff|DEF break|SPR break|mitigation all|physical|magic", then the skills of the
+    // buffs and breaks ("Rush +" for an enhanced one)
+    raw: [+(tp[1] * Math.min(cast, 3)).toFixed(2), +(tm[1] * Math.min(cast, 3)).toFixed(2), Math.min(cast, 3), pctTop.ATK, pctTop.MAG, pctTop.DEF, pctTop.SPR, pctTop.mitAll, mitPhys, mitMag, srcTop.ATK || '', srcTop.MAG || '', srcTop.DEF || '', srcTop.SPR || ''].join('|'),
   };
 }
 
@@ -249,9 +251,10 @@ function skillIn(s, tier) {
   return m ? nv && +m[1] <= ex : true;
 }
 // noMagic: leave out spells (skills of type Magic), for missions such as "No magic"
-function linesFor(d, tier, noMagic = false) {
+// allow: the enhanced skills to count at their last step (a Set of names); null = all of them
+function linesFor(d, tier, noMagic = false, allow = null) {
   const out = [];
-  const enh = new Map((d.enhancements || []).map(e => [e.skill, e.steps?.[e.steps.length - 1]?.effects || []]));
+  const enh = new Map((d.enhancements || []).filter(e => !allow || allow.has(e.skill)).map(e => [e.skill, e.steps?.[e.steps.length - 1]?.effects || []]));
   const push = (skill, list) => { for (const e of list || []) for (const line of String(e).split(/\n/)) if (line.trim()) out.push({ skill, line }); };
   for (const s of d.skills || []) {
     if (!skillIn(s, tier) || (noMagic && s.type === 'Magic')) continue;
@@ -301,6 +304,13 @@ async function buildUnits() {
     const d = own || await readJson(p);
     const r = own ? F.map(k => ({ rarity: d.rarity, maxRarity: d.maxRarity, role: d.roles?.[0] || '', released: '2026-12-10' })[k] ?? '') : idx.rows[id];
     const tiers = tiersFor(r[at('rarity')], r[at('maxRarity')]);
+    const formsAt = allow => tiers.map(t => {
+      const pr = profile(linesFor(d, t, false, allow));
+      pr.stats = statsFor(d, t);
+      pr.spells = (d.skills || []).some(s => skillIn(s, t) && s.type === 'Magic');
+      if (pr.spells) pr.noMag = profile(linesFor(d, t, true, allow));
+      return [t, pr];
+    });
     const forms = [];
     for (const t of tiers) {
       const pr = profile(linesFor(d, t));
@@ -314,7 +324,18 @@ async function buildUnits() {
     // release date on a Global clock: Japan ran about a year ahead, so a Japan-only date is moved forward a year
     const gl = r[at('released')], jp = r[at('releasedJp')];
     const date = gl || (jp ? `${+jp.slice(0, 4) + 1}${jp.slice(4)}` : '');
-    all.push({ id, name: d.name, forms, role: String(r[at('role')] || ''), date, anim: d.anim || '', shift: !!d.shiftOf, number: +d.number || 0 });
+    // enhancements by when they came out on Global (the wiki's awakening batches): a profile without any, then one
+    // per batch date with those out by then. A Global unit's enhancement the wiki doesn't list has no date (it may have
+    // come after its last batch, or only in Japan); a Japan-only unit's come with it (its own date).
+    const enhs = (d.enhancements || []).map(e => e.skill).filter(Boolean);
+    let vars = null;
+    if (enhs.length && !own) {
+      const when = new Map(enhs.map(k => [k, awakenDate(d.name, k) || (gl ? null : date || null)]));
+      const dates = [...new Set([...when.values()].filter(Boolean))].sort();
+      vars = { all: enhs, steps: Object.fromEntries((d.enhancements || []).map(e => [e.skill, e.steps?.length || 1])), undated: enhs.filter(k => !when.get(k)),
+        list: [['', [], formsAt(new Set())], ...dates.map(dt => { const a = enhs.filter(k => when.get(k) && when.get(k) <= dt); return [dt, a, formsAt(new Set(a))]; })] };
+    }
+    all.push({ id, name: d.name, forms, vars, role: String(r[at('role')] || ''), date, anim: d.anim || '', shift: !!d.shiftOf, number: +d.number || 0 });
   }
   // Units with no recorded release date (mostly event rewards) get an estimate for the Team Builder's date filter:
   // compendium numbers follow release order, so the date of the nearest dated unit by number (within 40), else
@@ -352,7 +373,31 @@ async function buildUnits() {
   const rows = {}, passiveRows = {};
   let files = 0;
   await fs.mkdir(path.join(DATA, 'team'), { recursive: true });
+  const enhOut = {};
   for (const u of all) {
+    // the same rows for a version of the unit with fewer enhancements (no notes or passives)
+    const rowsOf = forms => {
+      const g = new Map();
+      for (const [t, pr] of forms) {
+        const powP = power(u, t, pr.rawP, modP, 'P'), powM = power(u, t, pr.rawM, modM, 'M');
+        const lv = { ...Object.fromEntries(Object.entries(pr.best).map(([f, [l]]) => [f, l])), pdps: lvl(powP, 1, 55, 80), mdps: lvl(powM, 1, 55, 80) };
+        const row = [FAMILIES.map(f => lv[f] || 0).join(''), powP, powM, pr.els.join(','), Object.entries(pr.imp).map(([e, p]) => `${e}:${p}`).join(','),
+          pr.imb.join(','), Object.entries(pr.kil).map(([r, p]) => `${r}:${p}`).join(','), pr.own.join(','), pr.ails.join(','), pr.stats || 0, pr.elsP.join(','), pr.elsM.join(','), Object.entries(pr.resEl).map(([e, p]) => `${e}:${p}`).join(',')];
+        let nm = '';
+        if (pr.spells) {
+          const q = pr.noMag, qP = power(u, t, q.rawP, modP, 'P'), qM = power(u, t, q.rawM, modM, 'M');
+          const qlv = { ...Object.fromEntries(Object.entries(q.best).map(([f, [l]]) => [f, l])), pdps: lvl(qP, 1, 55, 80), mdps: lvl(qM, 1, 55, 80) };
+          const diff = FAMILIES.filter(f => (qlv[f] || 0) < (lv[f] || 0)).map(f => `${f}:${qlv[f] || 0}`);
+          const resDiff = Object.entries(pr.resEl).filter(([e, v]) => (q.resEl[e] || 0) < v).map(([e]) => `~${e}:${q.resEl[e] || 0}`);
+          nm = ['_S:1', ...diff, ...(qP < powP ? [`_P:${qP}`] : []), ...(qM < powM ? [`_M:${qM}`] : []), ...resDiff].join(',');
+        }
+        row.push(nm, pr.party, pr.raw);
+        const key = JSON.stringify(row);
+        if (!g.has(key)) g.set(key, { tiers: [], row });
+        g.get(key).tiers.push(t);
+      }
+      return [...g.values()].map(x => [x.tiers.join(' '), ...x.row]);
+    };
     const groups = new Map(); // a profile's text -> tiers that share it
     const pas = {}; // tier -> the form's own passives (team-passives.json)
     const notes = {};
@@ -383,6 +428,12 @@ async function buildUnits() {
       notes[t] = why;
     }
     rows[u.id] = [...groups.values()].map(g => [g.tiers.join(' '), ...g.row]);
+    if (u.vars) {
+      const full = JSON.stringify(rows[u.id]);
+      // each version's rows, or 0 where they are the full unit's (its enhancements change nothing the builder reads)
+      const list = u.vars.list.map(([dt, a, forms]) => { const rr = rowsOf(forms); return [dt, a.join('|'), JSON.stringify(rr) === full ? 0 : rr]; });
+      if (list.some(x => x[2])) enhOut[u.id] = { steps: u.vars.steps, undated: u.vars.undated, v: list };
+    }
     // passives in a file of their own, only the Equipment section loads it: tiers that share a text listed together
     const pg = new Map();
     for (const [t, fx] of Object.entries(pas)) { if (!pg.has(fx)) pg.set(fx, []); pg.get(fx).push(t); }
@@ -409,6 +460,10 @@ async function buildUnits() {
     est, // estimated Global release date of units with none recorded (for the date filter)
   };
   await writeJson(path.join(DATA, 'team-units.json'), out);
+  await writeJson(path.join(DATA, 'team-enh.json'), {
+    about: 'Units whose enhancements change their Team Builder profile: the same rows (team-units.json fields) without any enhancement, then with only those out on Global by each date (the wiki\'s ability awakening batches). v: [date, skills counted (|), rows or 0 = the full rows]. steps: each enhancement\'s last step; undated: enhancements the wiki lists no Global date for.',
+    through: AW.through, v: enhOut });
+  log(`units: ${Object.keys(enhOut).length} with enhancement versions (${Object.values(enhOut).filter(x => x.undated.length).length} with an enhancement the wiki gives no Global date)`);
   await writeJson(path.join(DATA, 'team-passives.json'), { about: 'Each form\'s own passives, read like item passives (tools/ffbe-team.mjs gearEffects), for the Team Builder\'s Equipment section: [tiers, effects].', rows: passiveRows });
   // a quick read of the spread, so a bad pattern shows up in the log
   const count = Object.fromEntries(FAMILIES.map(f => [f, [0, 0, 0, 0]]));
@@ -1530,6 +1585,39 @@ async function buildGear() {
   log(`gear: ${out.length} items (${out.filter(g => g.kind === 'materia').length} materia), ${estN} with an estimated date, ${skipped} left out (rules the app can't check)`);
 }
 
+/* ---------- Global enhancement dates: the wiki's Ability Awakening batches ---------- */
+const AWAKEN = path.join(ROOT, 'tools', 'awaken-dates.json');
+const normSk = s => String(s).toLowerCase().replace(/ \([^)]*\)$/, '').replace(/[^a-z0-9]/g, '');
+let AW = { through: '', rows: [] }, awIdx = null;
+// the date an enhancement of this unit came out on Global, or null (unit names as the wiki has them, "Gilgamesh (FFV)" as "Gilgamesh")
+function awakenDate(unit, skill) {
+  if (!awIdx) { awIdx = new Map(); for (const [dt, u, k] of AW.rows) { const key = normSk(u); if (!awIdx.has(key)) awIdx.set(key, []); awIdx.get(key).push([dt, k]); } }
+  const list = awIdx.get(normSk(unit)) || [], sk = normSk(skill);
+  const hit = list.filter(([, k]) => k === '*' || normSk(k) === sk).map(([dt]) => dt).sort();
+  return hit[0] || null;
+}
+async function awaken() {
+  const pages = await wikiFetch(['Ability Awakening', 'Ability Awakening/2017', 'Ability Awakening/2018', 'Ability Awakening/2019']);
+  const seen = new Set(), rows = [];
+  for (const p of Object.values(pages)) {
+    let cur = null;
+    for (const line of p.text.split('\n')) {
+      const m = line.match(/^=== *Batch [\d.]+ *\((\d+)\/(\d+)\/(\d+)\) *===/);
+      if (m) { cur = `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`; continue; }
+      if (/^==/.test(line)) { cur = null; continue; }
+      if (!cur) continue;
+      const add = (u, k) => { const key = `${cur}|${u}|${k}`; if (!/=/.test(u) && !seen.has(key)) { seen.add(key); rows.push([cur, u, k]); } };
+      for (const x of line.matchAll(/\{\{:([^|}]+)\|([^|}]+)(?:\|[^}]*)?\}\}/g)) add(x[2].trim(), x[1].trim());
+      // a batch that names whole units: every enhancement they have
+      if (line.startsWith('[[')) for (const x of line.matchAll(/\[\[([^\]|]+)/g)) add(x[1].trim(), '*');
+    }
+  }
+  rows.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  await writeJson(AWAKEN, { about: 'Global ability awakening (enhancement) batches from the FFBE Wiki\'s Ability Awakening pages: [date, unit, skill or * for all of the unit\'s]. Written by node tools/ffbe-team.mjs awaken.', through: rows.at(-1)?.[0] || '', rows });
+  log(`awaken: ${rows.length} enhancements in ${new Set(rows.map(r => r[0])).size} batches, through ${rows.at(-1)?.[0]}`);
+}
+AW = await readJson(AWAKEN).catch(() => AW);
+
 // run as a command only (the tests import usage() and cleanWiki() from here)
 const step = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname) ? process.argv[2] : undefined;
 if (step === 'art') await art();
@@ -1540,4 +1628,5 @@ else if (step === 'events') await buildEvents();
 else if (step === 'rules') await partyRules();
 else if (step === 'gear') await buildGear();
 else if (step === 'wiki') await wiki();
-else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) console.log('usage: node tools/ffbe-team.mjs art | build | units | events | rules | wiki');
+else if (step === 'awaken') await awaken();
+else if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) console.log('usage: node tools/ffbe-team.mjs art | build | units | events | rules | wiki | awaken');

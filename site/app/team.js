@@ -31,7 +31,8 @@ const TYPES = Object.keys(TYPE_FAMS);
    ========================================================= */
 let dataP;
 function teamData() {
-  return (dataP ??= Promise.all([load('data/team-units.json'), unitIndex(), rulesData()]).then(([tu, ui, PR]) => {
+  // team-enh.json: units' profiles with fewer enhancements; save-map.json (only with an imported save): its copies' enhancements by name
+  return (dataP ??= Promise.all([load('data/team-units.json'), unitIndex(), rulesData(), load('data/team-enh.json'), readAccount()?.owned?.length ? load('data/save-map.json') : null]).then(([tu, ui, PR, enh, smap]) => {
     if (!tu) return null;
     const FAM = tu.families;
     const list = s => (s || '').split(',').filter(Boolean);
@@ -46,9 +47,49 @@ function teamData() {
       if (!cache.has(id)) cache.set(id, tu.rows[id] ? tu.rows[id].map(decode) : null);
       return cache.get(id);
     };
+    // the same unit with only some of its enhancements (vi: its place in team-enh.json's list)
+    const profilesV = (id, vi) => {
+      const k = `${id}#${vi}`, r = enh?.v?.[id]?.v?.[vi]?.[2];
+      if (!r) return profiles(id);
+      if (!cache.has(k)) cache.set(k, r.map(decode));
+      return cache.get(k);
+    };
+    // which enhancements count for a unit: those out on Global by the event (D.enhCut, with "Only gear and enhancements
+    // out by the event") and, for a copy from an imported save, those that copy has at their last step. The versions
+    // are cumulative, so the last one allowed is the answer. Returns null for a unit whose enhancements change nothing.
+    const acct = readAccount(), upOf = new Map((acct?.owned || []).filter(o => o.iid).map(o => [o.iid, o.up || []]));
+    const copyUps = (id, copy) => {
+      const c = copy?.iid ? copy : bestForm(readBox().units[id]);
+      if (!smap || !c?.iid || !upOf.has(c.iid)) return null; // not from the save: can't tell
+      const m = new Map();
+      for (const [, nid] of upOf.get(c.iid)) { const x = smap.up?.[nid]; if (x) m.set(x[0], Math.max(m.get(x[0]) || 0, +x[1] || 0)); }
+      return m;
+    };
+    const pick = (id, copy, friend = false) => {
+      const E = enh?.v?.[id];
+      if (!E) return null;
+      const cut = D.enhCut, ups = friend ? null : copyUps(id, copy); // a friend's unit: theirs, not your copy
+      const evG = cut ? (cut.jp ? `${+cut.date.slice(0, 4) + 1}${cut.date.slice(4)}` : cut.date) : null;
+      const all = Object.keys(E.steps);
+      const vs = [...E.v.map(([d, sk], i) => ({ i, d, s: sk ? sk.split('|') : [] })), { i: -1, d: E.undated.length ? null : E.v.at(-1)[0], s: all }];
+      // the save names some enhancements only in Japanese: if this copy has one we can't read, a skill it doesn't name
+      // may be that one, so it counts (can't tell); with every name read, a skill it doesn't name is one it doesn't have
+      const unread = ups && [...ups.keys()].some(k => !(k in E.steps));
+      const has = k => !ups || (ups.has(k) ? ups.get(k) >= E.steps[k] : unread);
+      const ok = v => (!cut || (v.d === null ? evG > enh.through : !v.d || v.d <= evG)) && v.s.every(has);
+      const v = [...vs].reverse().find(ok) || vs[0];
+      // why each one left out is: the copy lacks it, it came after the event, or the copy's mix of enhancements has no
+      // version of its own (the versions go by date), so the nearest smaller one stands in
+      const dOf = k => vs.find(x => x.s.includes(k))?.d;
+      const dateOk = k => { const d = dOf(k); return !cut || (d === null ? evG > enh.through : !d || d <= evG); };
+      const left = all.filter(k => !v.s.includes(k)).map(k => ({ k, why: !has(k) ? (ups.get(k) ? `yours is +${ups.get(k)} of +${E.steps[k]}` : 'your copy doesn\'t have it')
+        : !dateOk(k) ? (E.undated.includes(k) ? 'no Global date' : 'came later') : 'no version with just your copy\'s enhancements' }));
+      return { vi: v.i, left, steps: E.steps, save: !!ups };
+    };
     // the best five of each stat in the game, for the stat bars
     const best5 = STATS.map((s, i) => Object.keys(tu.rows).map(id => { const p = profiles(id); return p[p.length - 1].stats?.[i] || 0; }).sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0));
-    return { tu, ui, PR, profiles, best5, shift: new Set(tu.shift || []), est: tu.est || {} };
+    const D = { tu, ui, PR, profiles, profilesV, pick, enhThrough: enh?.through || '', enhCut: null, best5, shift: new Set(tu.shift || []), est: tu.est || {} };
+    return D;
   }));
 }
 // a box copy -> the profile tier it uses ('7', 'NV2', 'all')
@@ -85,8 +126,10 @@ const nmView = m => {
 };
 const tierLabel = t => (!t || t === 'all' ? '' : t.startsWith('NV') ? (t === 'NV0' ? 'NV' : `NV EX${t[2]}`) : `${t}★`);
 function member(D, id, tier, o = {}) {
-  const u = D.ui.byId.get(id), profs = D.profiles(id);
+  const u = D.ui.byId.get(id), pk = o.friend ? D.pick(id, null, true) : D.pick(id, o.copy);
+  const profs = pk && pk.vi >= 0 ? D.profilesV(id, pk.vi) : D.profiles(id);
   if (!u || !profs) return null;
+  if (pk?.left.length) o = { ...o, enh: pk }; else if (o.enh) o = { ...o, enh: null };
   const t = tier && profs.some(p => p.tiers.includes(tier)) ? tier : profs[profs.length - 1].tiers.slice(-1)[0];
   const p = profs.find(x => x.tiers.includes(t)) || profs[profs.length - 1];
   return { id, tier: t, u, p, name: u.name, key: u.name.toLowerCase(), pow: Math.max(p.powP, p.powM), ...o };
@@ -550,7 +593,19 @@ export async function teamView() {
   // the fight's damage elements (ctxOf: els), kept from the last draw for the picker, swaps and job words
   let curEls = null, curFight = null;
   const fv = m => fightView(m, curFight);
+  // enhancements out by the event (with "Only gear and enhancements out by the event"): when that changes, every member
+  // is made again from the version of its profile with the enhancements that count (D.pick)
+  let enhKey = null;
+  function syncEnh() {
+    const r = evRow(), cut = EV && st.gearDate && r?.start ? { date: String(r.start).slice(0, 10), jp: r.server === 'JP' } : null;
+    const key = cut ? `${cut.date}|${cut.jp}` : '';
+    if (key === enhKey) return;
+    enhKey = key; D.enhCut = cut; allPoolC = null;
+    const re = (m, f) => { if (!m) return m; const { id, u, p, name, key: k, pow, tier, ...o } = m; return member(D, id, tier, f ? { ...o, friend: true } : o) || m; };
+    st.slots = st.slots.map(m => re(m)); st.friend = re(st.friend, true);
+  }
   function draw() {
+    syncEnh();
     save();
     const needs = needsNow(), c = ctxNow(needs);
     curEls = c.els; curFight = { els: c.els, impEls: c.impEls };
@@ -1331,8 +1386,27 @@ export async function teamView() {
     const E = damageEstimate(cards.map(x => x.dmgIn).filter(Boolean), boss, elOf);
     const n = v => fmt.compact(Math.round(v));
     const pick = bosses.length > 1 ? h('div.fg-chips', { role: 'group', 'aria-label': 'Boss' }, bosses.map((b, i) => h('button.chip', { type: 'button', 'aria-pressed': String(i === st.eb), onclick() { st.eb = i; drawEstimate(cards, c); } }, b.name))) : null;
-    const brk = (v, now, k, p) => `${k} ${fmt.num(v)}${p ? ` → ${fmt.num(Math.round(now))} after a${/^(8|11|18)/.test(String(p)) ? 'n' : ''} ${p}% break` : ''}`;
+    const who = x => (x ? ` (${x.who}'s ${x.sk})` : '');
+    const brk = (v, now, k, p) => `${k} ${fmt.num(v)}${p ? ` → ${fmt.num(Math.round(now))} after a${/^(8|11|18)/.test(String(p)) ? 'n' : ''} ${p}% break${who(E.src[k])}` : ''}`;
+    const buffSay = () => {
+      const a = E.src.ATK, m = E.src.MAG;
+      if (E.buffA && E.buffM && a && m && a.who === m.who && a.sk === m.sk && E.buffA === E.buffM) return ` · party buff ATK and MAG +${E.buffA}%${who(a)}, on base stats`;
+      return ` · party buff ${[E.buffA ? `ATK +${E.buffA}%${who(a)}` : '', E.buffM ? `MAG +${E.buffM}%${who(m)}` : ''].filter(Boolean).join(', ')}, on base stats`;
+    };
     const anyChain = E.rows.some(r => r.chain);
+    // the enhancements left out for this party, and why (by the event's date, or what the save's copy has)
+    function enhNote() {
+      const ms = [...st.slots, st.friend].filter(m => m?.enh?.left?.length);
+      if (!ms.length) return null;
+      const cut = D.enhCut, say = { 'came later': `out after ${fmt.date(cut?.date || '', true)}`, 'no Global date': 'no Global date' };
+      const n = ms.reduce((a, m) => a + m.enh.left.length, 0);
+      return h('p.small.dim', `${n} enhancement${n === 1 ? '' : 's'} not counted: `, ms.map((m, i) => {
+        const by = new Map();
+        for (const x of m.enh.left) { const k = say[x.why] || x.why; if (!by.has(k)) by.set(k, []); by.get(k).push(x.k); }
+        return [i ? '; ' : '', h('b', m.name), ' ', [...by].map(([k, l]) => `(${k}) ${l.join(', ')}`).join(' ')];
+      }), '. ', ms.some(m => m.enh.left.some(x => x.why === 'no Global date')) ? `"No Global date": the wiki's lists of Global enhancements (to ${fmt.date(D.enhThrough, true)}) don't have it, so it came later or only in Japan. ` : '',
+        cut ? 'Turn off "Only gear and enhancements out by the event" under Equipment to count them all.' : '');
+    }
     put(estEl, h('h3.sub', 'Damage estimate'), pick,
       E.rows.length ? [
         h('p.test-sum', h('b', `About ${n(E.total)} a turn`), E.hp ? [` against ${boss.name}'s ${n(E.hp)} HP: `, h('b', `${E.turns} turn${E.turns === 1 ? '' : 's'}`), ' to win'] : ` against ${boss.name}`,
@@ -1340,7 +1414,8 @@ export async function teamView() {
         E.hp && E.total > E.hp * 20 ? h('p.small.dim', `That is over ${fmt.num(Math.floor(E.total / E.hp))} times its HP: this fight came before skills grew this strong, so any of these units wins it in one turn. (The game also caps a single hit at about 2.1 billion, so the very large figures would not show in full.)`) : null,
         h('p.small.dim', `${boss.name}: `, brk(E.def, E.defNow, 'DEF', E.brkD), ' · ', brk(E.spr, E.sprNow, 'SPR', E.brkS),
           E.exact ? ' (its own stats, from Exvius Offline\'s tables)' : ' (no stats for this boss: typical values for its HP, so treat the numbers as rough)',
-          E.buffA || E.buffM ? ` · party buff ATK +${E.buffA}%, MAG +${E.buffM}% (on base stats)` : ''),
+          E.buffA || E.buffM ? buffSay() : ''),
+        enhNote(),
         h('div.tbl-wrap', h('table.tbl.test-tbl', h('caption.sr', 'Damage per turn by unit'),
           h('thead', h('tr', ['Unit', 'Attack', 'A turn', 'How'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', E.rows.map(r => h('tr', h('th', { scope: 'row' }, r.m.name),
@@ -1356,8 +1431,8 @@ export async function teamView() {
     const run = ++gearRun, ms = party();
     const r = evRow();
     const cut = EV && st.gearDate && r?.start ? { date: String(r.start).slice(0, 10), jp: r.server === 'JP' } : null;
-    const toggle = EV ? h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.gearDate || null, onchange(e) { st.gearDate = e.target.checked; save(); drawGear(ctxNow(needsNow())); } }),
-      h('span', r?.start ? `Only gear out by the event (${fmt.date(r.start, true)}, ${r.server === 'JP' ? 'Japan: Global dates less a year' : 'Global'})` : 'Only gear out by the event')) : null;
+    const toggle = EV ? h('label.tswitch', h('input', { type: 'checkbox', role: 'switch', checked: st.gearDate || null, onchange(e) { st.gearDate = e.target.checked; draw(); } }),
+      h('span', r?.start ? `Only gear and enhancements out by the event (${fmt.date(r.start, true)}, ${r.server === 'JP' ? 'Japan: Global dates less a year' : 'Global'})` : 'Only gear and enhancements out by the event')) : null;
     const intro = why(EV ? 'A suggested set of equipment and materia for each member against this fight: weapons of the elements the bosses are weak to (never ones they resist), killers for their races, resistance to the elements and ailments they use, and the stats each unit\'s job needs. Picking units ignores gear.'
       : 'A suggested set of equipment and materia for each member, for the stats its job needs. Pick an event to aim it at a fight (elements, killers, resistances).');
     if (!ms.length) { put(gearEl, intro, toggle, h('p.dim', 'Add units to the party to see gear for them.')); put(estEl); return; }

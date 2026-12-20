@@ -533,11 +533,26 @@ await test('damage data: every unit carries its raw attack column; most bosses, 
   const ri = tu.fields.indexOf('raw');
   assert.equal(ri, tu.fields.length - 1, 'raw is the last column');
   const rows = Object.values(tu.rows).flat();
-  assert.ok(rows.length && rows.every(r => typeof r[ri] === 'string' && r[ri].split('|').length === 10), 'raw: ten numbers');
+  assert.ok(rows.length && rows.every(r => typeof r[ri] === 'string' && r[ri].split('|').length === 14), 'raw: ten numbers and four skill names');
   const bs = events.flatMap(([f, e]) => (e.groups || []).flatMap(g => (g.bosses || []).map(b => ({ f, b }))));
   const st = bs.filter(x => Array.isArray(x.b.st) && x.b.st.length === 4 && x.b.st.every(v => v > 0));
   const wiki = st.filter(x => !/^(eo|q)-/.test(x.f));
   assert.ok(st.length > 2000 && wiki.length > 500, `${st.length} bosses with stats, ${wiki.length} on wiki events`);
+});
+await test('enhancement dates: the wiki batches, and Primm without the enhancements Global never listed (Rush +40%, not +250%)', async () => {
+  const aw = JSON.parse(await fs.readFile(path.join(ROOT, 'tools/awaken-dates.json'), 'utf8'));
+  assert.ok(aw.rows.length > 1000 && aw.through === '2021-02-25', `${aw.rows.length} rows through ${aw.through}`);
+  assert.ok(aw.rows.some(r => r[0] === '2017-08-17' && r[1] === 'Primm' && r[2] === 'Haunting Guard'));
+  assert.ok(!aw.rows.some(r => /=|:/.test(r[1])), 'no template junk as a unit');
+  const enh = JSON.parse(await fs.readFile(path.join(DATA, 'team-enh.json'), 'utf8'));
+  const P = enh.v['304000204'];
+  assert.ok(P.undated.includes('Rush') && P.steps.Rush === 2);
+  const raw = rows => rows.find(r => r[0].split(' ').includes('6'))[tu.fields.length - 1];
+  const [none, aug] = P.v;
+  assert.equal(none[0], ''); assert.equal(aug[0], '2017-08-17'); assert.ok(aug[1].split('|').includes('Haunting Guard') && !aug[1].includes('Rush'));
+  assert.equal(raw(none[2]).split('|')[3], '40', 'without enhancements: Rush +40%');
+  assert.equal(raw(tu.rows['304000204']).split('|')[3], '250', 'full: Rush +2, +250%');
+  assert.equal(raw(tu.rows['304000204']).split('|')[10], 'Rush +', 'the buff names its skill');
 });
 await test(`every mission's kind matches its text (${missions.length} missions in ${events.filter(([, e]) => e.missions?.length).length} events)`, () => {
   const bad = missions.filter(m => KIND_TEXT[m.k] && !KIND_TEXT[m.k].test(m.t));
@@ -1079,6 +1094,27 @@ if (process.argv.includes('--browser')) {
     assert.deepEqual(SV.checkState(camp, save1, known), []);
     assert.ok(camp.party.decks.some(dk => dk.id !== 0 && dk.members.some(m => m.instance_id === xon.instance_id)), 'no party slot holds Xon');
     await p.locator('dialog.texport button', { hasText: 'Close' }).click();
+    await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
+  });
+  await test('enhancements on the page: by the event date (Primm\'s Rush +40% at a 2017 event), all with the switch off, and a save copy\'s own', async () => {
+    const est = async q => { await p.goto(`http://localhost:8765/#/team?u=304000204~6,,,,&fr=&ev=eo-772${q}`); await p.reload(); await p.waitForSelector('.test-sum', { timeout: 60000 }); return p.locator('.test').innerText(); };
+    let t = await est('');
+    assert.match(t, /party buff ATK and MAG \+40% \(Primm's Rush\)/); assert.match(t, /Primm \(no Global date\) [^;]*Rush/); assert.match(t, /\(out after 24 Jul 2017\) Haunting Guard/);
+    t = await est('&gd=0');
+    assert.match(t, /\+250% \(Primm's enhanced Rush\)/); assert.doesNotMatch(t, /not counted/);
+    // a save whose Primm has only Molotov +2: Rush counts without its enhancements, and the note says why
+    const inst = '1796188399999', camp = { ...save0, roster: [{ instance_id: inst, master_id: '304000206', level: 100, exp: 0, total_exp: 0, lb_level: 20, equipment: {}, materia: ['0', '0', '0', '0'] }],
+      party: { active_deck: 0, decks: [{ id: 0, name: 'Party 1', members: [{ member_type: 0, disp_order: 0, instance_id: inst }] }] }, counts: { unit: 1, storage: 0 }, exvius_sublimation: { skills: { [inst]: { 709628: '709629' } } } };
+    const cb = Buffer.from(JSON.stringify(camp));
+    const man = { ...man0, entries: { ...man0.entries, 'campaign.json': { length: cb.length, sha256: sha(cb) } } };
+    const zpath = path.join(path.dirname(tmp), 'Primm-2026-12-20.zip');
+    await fs.writeFile(zpath, X.zipBytes([deflated('manifest.json', Buffer.from(JSON.stringify(man))), deflated('campaign.json', cb), ...CLIENTF.map(k => deflated(k, clientBytes[k]))]));
+    await p.evaluate(() => { localStorage['ffbe:source'] = '"offline"'; });
+    await p.goto('http://localhost:8765/#/account?tab=save'); await p.reload();
+    await p.locator('input[type=file]:not([webkitdirectory])').first().setInputFiles(zpath);
+    await p.waitForFunction(() => /304000204/.test(localStorage['ffbe:offline.account'] || ''), null, { timeout: 30000 });
+    t = await est('&gd=0');
+    assert.match(t, /Rush \(your copy doesn't have it\)|your copy doesn't have it\) [^;]*Rush/, t.slice(0, 600)); assert.match(t, /party buff ATK and MAG \+40%/);
     await p.evaluate(() => { localStorage['ffbe:source'] = '"official"'; });
   });
   await test('party cards: what each unit brings, its fit, where it comes from and its six stats; no unit reaches past its card', async () => {

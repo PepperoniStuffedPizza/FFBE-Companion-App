@@ -421,7 +421,11 @@ const levelOf = t => (String(t).startsWith('NV') ? (t === 'NV3' ? 130 : 120) : L
 // median ATK, DEF, MAG, SPR of the bosses with known stats, by HP
 const TYPICAL = [[1e5, [110, 25, 85, 25]], [1e6, [265, 50, 220, 35]], [1e7, [430, 150, 360, 90]], [1e8, [550, 750, 530, 600]], [Infinity, [1300, 20000, 1350, 22000]]];
 export const bossStats = b => (b?.st ? { st: b.st, exact: true } : { st: TYPICAL.find(([hp]) => (+b?.hp || 0) < hp)[1], exact: false });
-export const rawOf = m => { const v = String(m.p.raw || '').split('|').map(Number); return { P: v[0] || 0, M: v[1] || 0, cast: v[2] || 1, bATK: v[3] || 0, bMAG: v[4] || 0, kDEF: v[5] || 0, kSPR: v[6] || 0, mit: v[7] || 0, mitP: v[8] || 0, mitM: v[9] || 0 }; };
+// the raw column: ten numbers, then the skills behind the ATK and MAG buffs and the DEF and SPR breaks ("Rush +" when enhanced)
+export const rawOf = m => { const s = String(m.p.raw || '').split('|'), v = s.map(Number); return { P: v[0] || 0, M: v[1] || 0, cast: v[2] || 1, bATK: v[3] || 0, bMAG: v[4] || 0, kDEF: v[5] || 0, kSPR: v[6] || 0, mit: v[7] || 0, mitP: v[8] || 0, mitM: v[9] || 0,
+  sATK: s[10] || '', sMAG: s[11] || '', sDEF: s[12] || '', sSPR: s[13] || '' }; };
+// which member's skill gives the best of one buff or break: "Primm's Rush" ("Rush +" reads "enhanced Rush")
+const srcOf = (ins, R, k, s) => { let bi = -1; R.forEach((r, i) => { if (r[k] > 0 && (bi < 0 || r[k] > R[bi][k])) bi = i; }); const sk = R[bi]?.[s] || ''; return bi < 0 ? null : { who: ins[bi].m.name, sk: / \+$/.test(sk) ? `enhanced ${sk.slice(0, -2)}` : sk || 'skill' }; };
 export const CHAIN = 2.5; // a steady chain with a partner of the same family, on average (the game's cap is ×4)
 // ins: [{ m, tot, kil }] (gear cards' dmgIn), boss: a fight's boss, elOf(m) -> [element or null, imperil %] for that member
 export function damageEstimate(ins, boss, elOf) {
@@ -446,6 +450,7 @@ export function damageEstimate(ins, boss, elOf) {
   const total = rows.reduce((a, r) => a + r.per, 0), chained = rows.reduce((a, r) => a + r.per * (r.chain ? CHAIN : 1), 0);
   const hp = +boss?.hp || 0;
   return { rows, total, chained, hp, turns: hp && total ? Math.ceil(hp / total) : null, turnsChained: hp && chained ? Math.ceil(hp / chained) : null,
-    exact: B.exact, def: DEF, spr: SPR, defNow: def, sprNow: spr, buffA, buffM, brkD, brkS };
+    exact: B.exact, def: DEF, spr: SPR, defNow: def, sprNow: spr, buffA, buffM, brkD, brkS,
+    src: { ATK: srcOf(ins, R, 'bATK', 'sATK'), MAG: srcOf(ins, R, 'bMAG', 'sMAG'), DEF: srcOf(ins, R, 'kDEF', 'sDEF'), SPR: srcOf(ins, R, 'kSPR', 'sSPR') } };
 }
 

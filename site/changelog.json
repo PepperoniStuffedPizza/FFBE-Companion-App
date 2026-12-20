@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.53",
+    "date": "2026-12-20",
+    "changes": [
+      "Team Builder: enhancements now follow the event's date. With \"Only gear and enhancements out by the event\" on (under Equipment), a unit counts only the enhancements out on Global by then, from the wiki's lists of enhancement batches (April 2017 to February 2021). An enhancement those lists don't have counts only for events after February 2021. This changes auto-pick, jobs, imperils, buffs and the damage estimate, not just the gear. For example, Primm's Rush gives +40% at a 2017 event, not the +250% of its Japan-only enhancement.",
+      "Team Builder: with an imported Exvius Offline save, a unit you own counts only the enhancements your copy has.",
+      "Damage estimate: names the skill and unit behind each buff and break (\"party buff ATK and MAG +40% (Primm's Rush)\"), and lists the enhancements left out for the party and why."
+    ]
+  },
+  {
     "version": "1.0.52",
     "date": "2026-12-20",
     "changes": [
