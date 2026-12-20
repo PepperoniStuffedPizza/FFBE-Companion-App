@@ -322,7 +322,7 @@ await test('Exvius Offline events in the Team Builder: Abyss Hole - Floor 55 (no
   assert.ok(eo.length > 100, `${eo.length} offline events`); assert.equal(ix.rows['eo-772'][1], 'EO');
   const d = JSON.parse(await fs.readFile(path.join(ROOT, 'site/games/ffbe/data/team-events/eo-772.json'), 'utf8'));
   const a = d.groups[0].bosses[0];
-  assert.equal(a.name, 'Arlan Weld'); assert.equal(a.hp, 10000000); assert.equal(a.res.wind, 200); assert.equal(a.abil.eo, 1);
+  assert.equal(a.name, 'Arlan Weld'); assert.equal(a.hp, 10000000); assert.deepEqual(a.st, [400, 100, 370, 130], 'its own ATK, DEF, MAG, SPR'); assert.equal(a.res.wind, 200); assert.equal(a.abil.eo, 1);
   assert.ok(a.abil.n >= 10 && a.abil.dispel && a.abil.ails.includes('stop'));
   assert.ok(d.groups[0].needs.some(n => n.k === 'avoid' && n.el === 'wind') && d.groups[0].needs.some(n => n.fam === 'mitig'));
   assert.ok(d.missions.some(m => m.k === 'lb' && m.n === 4), 'Use 4 or more limit bursts');
@@ -500,6 +500,25 @@ await test('gear: the date limit (a Japan event compares Global dates a year ear
   assert.equal(Gr.gearOut(x, { date: '2018-06-01', jp: true }), true);
   assert.equal(Gr.gearOut(x, null), true);
 });
+await test('damage estimate: the formula on a mock party (breaks, buffs, killers, element, imperil, level, chain)', () => {
+  const unit = (name, raw, stats, kit = []) => { const m = mk(name, { kit }); m.tier = '7'; m.p.stats = stats; m.p.raw = raw; return m; };
+  // a physical hitter: 10x a turn over 2 casts, breaks DEF by 50%; a mage: 4x, buffs MAG by 100%
+  const a = unit('Hitter', '10|0|2|0|0|50|0|0|0|0', [0, 0, 200, 0, 0, 0], ['chain|CW']), b = unit('Mage', '0|4|1|0|100|0|0|0|0|0', [0, 0, 0, 0, 100, 0], ['chain|CW']);
+  const ins = [{ m: a, tot: { ATK: 300 }, kil: { Beasts: [50, 0] } }, { m: b, tot: { MAG: 400 }, kil: {} }];
+  const boss = { name: 'Test', hp: 1e6, races: ['Beasts'], res: { fire: 50 }, st: [100, 200, 100, 100] };
+  const E = Gr.damageEstimate(ins, boss, m => (m === a ? ['fire', 100] : [null, 0]));
+  assert.equal(E.exact, true); assert.equal(E.defNow, 100); assert.equal(E.sprNow, 100); assert.equal(E.buffM, 100);
+  const P = E.rows.find(r => r.m === a), M = E.rows.find(r => r.m === b);
+  // 300² ÷ 100 × 10 × 1.5 (killer) × 1.5 (fire: 50% resisted, 100% imperil) × 2.2 (level 120) × 0.925
+  near(P.per, 900 * 10 * 1.5 * 1.5 * 2.2 * 0.925, 'physical', 1e-6);
+  // MAG 400 + 100% of its base 100 = 500: 500² ÷ 100 × 4 × 2.2 × 0.925
+  near(M.per, 2500 * 4 * 2.2 * 0.925, 'magic', 1e-6);
+  assert.ok(P.chain && M.chain, 'same chain family: both chain');
+  near(E.chained, E.total * Gr.CHAIN, 'chained total', 1e-6);
+  assert.equal(E.turns, Math.ceil(1e6 / E.total));
+  // no stats: typical values for its HP
+  assert.equal(Gr.damageEstimate(ins, { name: 'X', hp: 5e6 }, () => [null, 0]).exact, false);
+});
 
 /* ---------- 2. the built data ---------- */
 console.log('2. Built data');
@@ -510,6 +529,16 @@ const events = await Promise.all((await fs.readdir(evDir)).filter(f => f.endsWit
 const missions = events.flatMap(([f, e]) => (e.missions || []).map(m => ({ ...m, f })));
 const KIND_TEXT = { max: /^party of \d+ or less/i, min: /^party of \d+ or more/i, turns: /turns?/i, lb: /limit burst/i, nolb: /limit burst/i, noko: /k\.?o/i,
   items: /items?/i, nomagic: /^no .*magic/i, spell: /^use magic/i, deal: /^deal \w+ damage/i, only: /^clear with only/i, esper: /esper/i, chain: /chain/i };
+await test('damage data: every unit carries its raw attack column; most bosses, wiki ones too, have their own stats', () => {
+  const ri = tu.fields.indexOf('raw');
+  assert.equal(ri, tu.fields.length - 1, 'raw is the last column');
+  const rows = Object.values(tu.rows).flat();
+  assert.ok(rows.length && rows.every(r => typeof r[ri] === 'string' && r[ri].split('|').length === 10), 'raw: ten numbers');
+  const bs = events.flatMap(([f, e]) => (e.groups || []).flatMap(g => (g.bosses || []).map(b => ({ f, b }))));
+  const st = bs.filter(x => Array.isArray(x.b.st) && x.b.st.length === 4 && x.b.st.every(v => v > 0));
+  const wiki = st.filter(x => !/^(eo|q)-/.test(x.f));
+  assert.ok(st.length > 2000 && wiki.length > 500, `${st.length} bosses with stats, ${wiki.length} on wiki events`);
+});
 await test(`every mission's kind matches its text (${missions.length} missions in ${events.filter(([, e]) => e.missions?.length).length} events)`, () => {
   const bad = missions.filter(m => KIND_TEXT[m.k] && !KIND_TEXT[m.k].test(m.t));
   assert.equal(bad.length, 0, bad.slice(0, 5).map(m => `${m.f}: ${m.k} <- "${m.t}"`).join('\n'));

@@ -92,6 +92,7 @@ function profile(lines) {
   const dmg = { P: [], M: [] }; // [skill, mod, els]
   const selfImbue = new Set(), cover = { P: 0, M: 0 }; // cover: the level of a cover for every ally at once (it also takes party-wide hits)
   let mitPhys = 0, mitMag = 0;
+  const pctTop = { ATK: 0, MAG: 0, DEF: 0, SPR: 0, mitAll: 0 }; // the strongest party buff and enemy break, in %, for the damage estimate
   for (const { skill, line: raw } of lines) {
     const line = raw.replace(/^\t+/, '').trim();
     const why = `${skill}: ${line}`.slice(0, 160);
@@ -119,7 +120,7 @@ function profile(lines) {
     // mitigation
     if (party && (m = line.match(/reduce damage taken (?:from (physical|magic) attacks taken |by (magic|physical) attacks )?by (\d+)%/i))) {
       const kind = (m[1] || m[2] || '').toLowerCase(), p = +m[3];
-      if (!kind) set('mitig', lvl(p, 1, 30, 50), why);
+      if (!kind) { set('mitig', lvl(p, 1, 30, 50), why); pctTop.mitAll = Math.max(pctTop.mitAll, p); }
       else { kind === 'physical' ? (mitPhys = Math.max(mitPhys, p)) : (mitMag = Math.max(mitMag, p)); set('mitig', Math.max(1, lvl(p, 1, 30, 50) - 1), why); }
     }
     if (party && (m = line.match(/grant a ([\d,]+) HP shield/i))) set('mitig', num(m[1]) >= 5000 ? 2 : 1, why);
@@ -140,11 +141,13 @@ function profile(lines) {
     if ((m = line.match(/^reduce ((?:ATK|DEF|MAG|SPR)(?:(?:,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*) by (\d+)%.*(enemy|enemies)/i))) {
       const p = +m[2], stats = statList(m[1]);
       if (stats.length) set('breaks', lvl(p, 1, 55, 75), why);
+      for (const st of stats) if (st === 'DEF' || st === 'SPR') pctTop[st] = Math.max(pctTop[st], p);
     }
     // party buffs
     if (party && (m = line.match(/^increase ((?:ATK|DEF|MAG|SPR)(?:(?:,\s*|\s+and\s+)(?:ATK|DEF|MAG|SPR))*) by (\d+)% for \d+ turns?/i))) {
       const stats = statList(m[1]);
       if (stats.includes('ATK') || stats.includes('MAG')) set('buffs', lvl(+m[2], 1, 100, 200), why);
+      for (const st of stats) if (st === 'ATK' || st === 'MAG') pctTop[st] = Math.max(pctTop[st], +m[2]);
       // DEF/SPR buffs: the older way to soften big hits (50% Solid, 100% Strong)
       if (stats.includes('DEF') || stats.includes('SPR')) set('guard', lvl(+m[2], 1, 50, 100) - (stats.includes('DEF') && stats.includes('SPR') ? 0 : 1), why);
     }
@@ -219,6 +222,9 @@ function profile(lines) {
     whyP: tp[1] ? `${tp[0]}: ${tp[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
     whyM: tm[1] ? `${tm[0]}: ${tm[1]}x${cast > 1 ? `, up to ${Math.min(cast, 3)} casts a turn` : ''}` : '',
     els: [...new Set([...elsP, ...elsM])], elsP, elsM, imp, imb: [...imb], kil, own: [...own], ails: [...ails], cast, resEl, party: `${cover.P}${cover.M}`,
+    // for the damage estimate: the best attack's multiplier per turn (casts counted), and the party buff, break and
+    // mitigation in %: "rawP|rawM|cast|ATK buff|MAG buff|DEF break|SPR break|mitigation all|physical|magic"
+    raw: [+(tp[1] * Math.min(cast, 3)).toFixed(2), +(tm[1] * Math.min(cast, 3)).toFixed(2), Math.min(cast, 3), pctTop.ATK, pctTop.MAG, pctTop.DEF, pctTop.SPR, pctTop.mitAll, mitPhys, mitMag].join('|'),
   };
 }
 
@@ -366,7 +372,7 @@ async function buildUnits() {
         const resDiff = Object.entries(pr.resEl).filter(([e, v]) => (q.resEl[e] || 0) < v).map(([e]) => `~${e}:${q.resEl[e] || 0}`); // element resistance from spells ("~water:0")
         nm = ['_S:1', ...diff, ...(qP < powP ? [`_P:${qP}`] : []), ...(qM < powM ? [`_M:${qM}`] : []), ...resDiff].join(',');
       }
-      row.push(nm, pr.party);
+      row.push(nm, pr.party, pr.raw);
       (pas[t] ??= pr.passive);
       const key = JSON.stringify(row);
       if (!groups.has(key)) groups.set(key, { tiers: [], row });
@@ -390,7 +396,7 @@ async function buildUnits() {
   const out = {
     about: 'Role profiles read from each unit\'s skill text by tools/ffbe-team.mjs. A row per group of forms that share a profile.',
     families: FAMILIES,
-    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl', 'noMagic', 'party'],
+    fields: ['tiers', 'levels', 'powP', 'powM', 'els', 'imperil', 'imbue', 'killers', 'ownKillers', 'ailments', 'stats', 'elsP', 'elsM', 'resEl', 'noMagic', 'party', 'raw'],
     rows,
     anim: Object.fromEntries(all.filter(u => u.anim).map(u => [u.id, u.anim.replace(/^assets\/units\/anim\//, '')])),
     // the share of each animation's height that is empty under its solid pixels (tools/ffbe-ground.py): the

@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.52",
+    "date": "2026-12-20",
+    "changes": [
+      "Team Builder: a damage estimate under Damage and elements. Once the gear is worked out, it shows about how much the party deals a turn against the fight's boss and how many turns that takes, also with a chain, and a table of each unit's attack with how it was worked out (ATK² ÷ DEF or MAG² ÷ SPR, the attack's multiplier and casts, killers, element and imperil, level). Fights with several bosses have a chip for each.",
+      "Team Builder: 2,516 bosses now have their own ATK, DEF, MAG and SPR from the game's monster tables (as Exvius Offline keeps them), 629 of them on wiki events. The estimate uses them, less the party's best DEF or SPR break and with its best ATK or MAG buff; a boss without them gets typical values for its HP, and the estimate says so.",
+      "Large numbers now read as billions and trillions (54.6B) instead of thousands of millions."
+    ]
+  },
+  {
     "version": "1.0.51",
     "date": "2026-12-19",
     "changes": [

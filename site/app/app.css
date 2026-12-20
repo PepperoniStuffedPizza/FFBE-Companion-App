@@ -2757,3 +2757,8 @@ a.sk-link { color: inherit; text-decoration: none; } a.sk-link:hover, a.sk-link:
 /* the x belongs to the weapon, not to the enhancements under it */
 .bld-page .bxu-gear li.has-enh .bxu-pick { grid-area: 2 / 1; } .bld-page .bxu-gear li.has-enh .copy-x { grid-area: 2 / 1; position: relative; right: 5px; bottom: auto; justify-self: end; align-self: center; z-index: 1; } .bld-page .bxu-gear li.has-enh .bld-enh { grid-row: 3; }
 @media (min-width: 900px) { .enh-dlg { width: min(860px, 92vw); max-width: 860px; } }
+/* Team Builder: damage estimate (2026-12-20) */
+.test { margin-top: 14px; }
+.test-sum { font-size: 15px; margin: 6px 0; } .test-sum b { color: var(--gold-hi, var(--text)); }
+.test-tbl td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.test-tbl td.small { line-height: 1.45; }

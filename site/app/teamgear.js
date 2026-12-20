@@ -380,6 +380,8 @@ export function gearCards(party, fight, items, cut, P = {}) {
       h('div.tbl-wrap', h('table.tbl.tg-tbl', h('caption.sr', `Suggested gear for ${m.name}`),
         h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
         h('tbody', SLOTS.map(row)))));
+    // what the damage estimate needs: the stats with this gear and its passives, and the killers on each of the fight's races
+    card.dmgIn = { m, role: r.role, tot: r.tot, kil: Object.fromEntries(fight.races.map(rc => [rc, [Math.min(300, total(`kP~${rc}`)), Math.min(300, total(`kM~${rc}`))]])) };
     // what the card suggests, for the copy button (gearList)
     card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean), set: r.set, id: m.id };
     return card;
@@ -405,3 +407,45 @@ export function gearList(cards, title = '') {
     '', `Materia (${ma.reduce((a, l) => a + parseInt(l), 0)})`, ...(ma.length ? ma : ['none']),
     ...(sets.length > mine.length ? ['', `Not counted: ${sets.filter(x => x.friend).map(x => x.name).join(', ')} (friend unit, brings its own gear)`] : [])].join('\n');
 }
+
+/* ---------- damage estimate (2026-12-20) ----------
+   The game's damage formula as players documented it: physical (ATK² ÷ DEF) and magic (MAG² ÷ SPR), times the attack's
+   multiplier (each unit's best attack per turn, casts counted: data/team-units.json raw), times (1 + killers), times the
+   element (1 − the boss's resistance + the party's imperil), times the level factor (1 + level ÷ 100), times the average
+   of the random spread (0.85–1). ATK and MAG are the suggested gear's totals plus the party's best buff on the unit's
+   base stat; the boss's DEF and SPR are its own (Exvius Offline's tables) less the party's best break. Without them, a
+   typical value for a boss of its HP, from the bosses that have them. A chain multiplies damage again (the game caps it
+   at ×4): shown on its own, as it depends on timing. */
+export const LEVEL_AT = { 1: 15, 2: 30, 3: 40, 4: 60, 5: 80, 6: 100, 7: 120 };
+const levelOf = t => (String(t).startsWith('NV') ? (t === 'NV3' ? 130 : 120) : LEVEL_AT[parseInt(t, 10)] || 100);
+// median ATK, DEF, MAG, SPR of the bosses with known stats, by HP
+const TYPICAL = [[1e5, [110, 25, 85, 25]], [1e6, [265, 50, 220, 35]], [1e7, [430, 150, 360, 90]], [1e8, [550, 750, 530, 600]], [Infinity, [1300, 20000, 1350, 22000]]];
+export const bossStats = b => (b?.st ? { st: b.st, exact: true } : { st: TYPICAL.find(([hp]) => (+b?.hp || 0) < hp)[1], exact: false });
+export const rawOf = m => { const v = String(m.p.raw || '').split('|').map(Number); return { P: v[0] || 0, M: v[1] || 0, cast: v[2] || 1, bATK: v[3] || 0, bMAG: v[4] || 0, kDEF: v[5] || 0, kSPR: v[6] || 0, mit: v[7] || 0, mitP: v[8] || 0, mitM: v[9] || 0 }; };
+export const CHAIN = 2.5; // a steady chain with a partner of the same family, on average (the game's cap is ×4)
+// ins: [{ m, tot, kil }] (gear cards' dmgIn), boss: a fight's boss, elOf(m) -> [element or null, imperil %] for that member
+export function damageEstimate(ins, boss, elOf) {
+  const B = bossStats(boss), [, DEF, , SPR] = B.st, races = boss?.races || [];
+  const R = ins.map(x => rawOf(x.m));
+  const buffA = Math.max(0, ...R.map(r => r.bATK)), buffM = Math.max(0, ...R.map(r => r.bMAG));
+  const brkD = Math.min(95, Math.max(0, ...R.map(r => r.kDEF))), brkS = Math.min(95, Math.max(0, ...R.map(r => r.kSPR)));
+  const def = Math.max(1, DEF * (1 - brkD / 100)), spr = Math.max(1, SPR * (1 - brkS / 100));
+  const fams = ins.map(x => (x.m.u.kit || []).filter(k => k.startsWith('chain|')));
+  const rows = ins.map((x, i) => {
+    const r = R[i], base = x.m.p.stats || [], [el, imp] = elOf(x.m), lvl = 1 + levelOf(x.m.tier) / 100;
+    const resv = el && boss?.res ? boss.res[el] : 0, res = resv === 'null' ? 100 : +resv || 0;
+    const elF = el ? Math.max(0, 1 - (res - (imp || 0)) / 100) : 1;
+    const kil = k => (races.length ? races.reduce((a, rc) => a + (x.kil?.[rc]?.[k] || 0), 0) / races.length : 0);
+    const opt = [];
+    if (r.P) { const atk = (x.tot.ATK ?? base[2] ?? 0) + (base[2] || 0) * buffA / 100, k = kil(0); opt.push({ kind: 'P', stat: atk, def, mod: r.P, kill: k, per: (atk * atk / def) * r.P * (1 + k / 100) * elF * lvl * 0.925 }); }
+    if (r.M) { const mag = (x.tot.MAG ?? base[4] ?? 0) + (base[4] || 0) * buffM / 100, k = kil(1); opt.push({ kind: 'M', stat: mag, def: spr, mod: r.M, kill: k, per: (mag * mag / spr) * r.M * (1 + k / 100) * elF * lvl * 0.925 }); }
+    const best = opt.sort((a, b) => b.per - a.per)[0];
+    const chain = fams[i].some(f => fams.some((g, j) => j !== i && R[j] && (R[j].P || R[j].M) && g.includes(f)));
+    return best ? { m: x.m, ...best, el, elF, res, imp: imp || 0, lvl, cast: r.cast, chain } : null;
+  }).filter(Boolean).filter(r => r.per > 0).sort((a, b) => b.per - a.per);
+  const total = rows.reduce((a, r) => a + r.per, 0), chained = rows.reduce((a, r) => a + r.per * (r.chain ? CHAIN : 1), 0);
+  const hp = +boss?.hp || 0;
+  return { rows, total, chained, hp, turns: hp && total ? Math.ceil(hp / total) : null, turnsChained: hp && chained ? Math.ceil(hp / chained) : null,
+    exact: B.exact, def: DEF, spr: SPR, defNow: def, sprNow: spr, buffA, buffM, brkD, brkS };
+}
+

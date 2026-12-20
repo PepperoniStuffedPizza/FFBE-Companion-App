@@ -435,7 +435,7 @@
     {
       "label": "Exvius Offline (FFBE Offline) by Elvlin",
       "url": "https://github.com/Elvlin/exvius-offline",
-      "use": "Exvius Offline data and files are used from the FFBE Offline repo: the offline summon pools and rates, shops, bundles, rewards, Vortex events and the save format, and the game's monster tables behind the Team Builder's boss data for events the wiki has no boss data for, and the game's rule tables behind the Team Builder's party rules (who can join each quest)"
+      "use": "Exvius Offline data and files are used from the FFBE Offline repo: the offline summon pools and rates, shops, bundles, rewards, Vortex events and the save format, and the game's monster tables behind the Team Builder's boss data for events the wiki has no boss data for and its bosses' stats for the damage estimate, and the game's rule tables behind the Team Builder's party rules (who can join each quest)"
     },
     {
       "label": "BF Companion (Nervequakes/BF-Companion)",

@@ -63,7 +63,7 @@ const by = (rows, k) => { const m = new Map(); for (const r of rows) { if (!m.ha
 /* ---------- the game's field names (obfuscated in the tables) ---------- */
 const F = {
   mission: 'qo3PECw6', phase: '6v7y3QcJ', group: '6uIYE15X', groupId: '2fY1IomW', monster: 'xqartN26', part: '6Yc4RkdM', name: 'G4L0YIB2',
-  hp: 'fh31sk7B', level: '7wV3QZ80', res: 'hn42BL3Q', ail: 'D9Nb7jgd', race: 'a9qg8vnP', skillSet: 'A5x02C6a', skills: '7qxLC5hP',
+  hp: 'fh31sk7B', mp: 'PC97pWQj', atk: '9NBV1XCS', def: 'Pn5w9dfh', mag: '84FJM3PD', spr: 'T8xMDAZ4', level: '7wV3QZ80', res: 'hn42BL3Q', ail: 'D9Nb7jgd', race: 'a9qg8vnP', skillSet: 'A5x02C6a', skills: '7qxLC5hP',
   skillId: '6E5u1xrs', kind: 'Isb1GDe2', els: 'Jn6BbR2P', area: 'oPD4yL58', target: 'a4hXTIm0', code: '2kq0BpnD', params: 'Ha9G5sCS',
 };
 const ELEMENTS = ['fire', 'ice', 'lightning', 'water', 'wind', 'earth', 'light', 'dark'];
@@ -181,6 +181,22 @@ async function cmdBuild() {
       return { id: m, parts: ps, skills: ids.map(i => bSkills.get(i) || skillOf.get(i)).filter(Boolean) };
     }).filter(Boolean);
   }
+  // the game's own stats of an enemy part, for the damage estimate: [ATK, DEF, MAG, SPR]
+  function statsOf(p) { const v = [F.atk, F.def, F.mag, F.spr].map(k => +p[k] || 0); return v.some(Boolean) ? v : null; }
+  // every enemy of a battle, every wave: its total HP, its English names and its main part's stats
+  function allMons(id) {
+    const b = enc[id]?.bundle;
+    const ph = b ? b.an6TB4WS || [] : phaseOf.get(id) || [];
+    const gids = new Set(ph.map(r => r[F.group]));
+    const gRows = b ? (b.Bi6hVv34 || []) : [...gids].flatMap(g => groupOf.get(g) || []);
+    const bParts = b ? by(b.bV34YIJQ || [], F.monster) : null;
+    return [...new Set(gRows.filter(r => gids.has(r[F.groupId])).map(r => r[F.monster]))].map(m => {
+      const ps = (bParts?.get(m) || partsOf.get(m) || []).sort((p, q) => +p[F.part] - +q[F.part]);
+      if (!ps.length) return null;
+      const names = [monName[m], monName[`${m}A`], ps[0][F.name], modelName.get(modelOf.get(m))].filter(Boolean).map(n => String(n).toLowerCase());
+      return { hp: ps.reduce((a, p) => a + (+p[F.hp] || 0), 0), names, st: statsOf(ps[0]) };
+    }).filter(Boolean);
+  }
   // a boss in the shape bossOf reads (the infobox fields), with its skills in the wiki's words
   function boss(m, listed) {
     const p0 = m.parts[0], hp0 = m.parts.reduce((a, p) => a + (+p[F.hp] || 0), 0);
@@ -196,6 +212,7 @@ async function cmdBuild() {
     for (const s of m.skills) { const w = skillWords(CJK.test(s[F.name]) && skillName[s[F.name]] ? { ...s, [F.name]: skillName[s[F.name]] } : s); if (w && !seen.has(w.name + w.effect)) { seen.add(w.name + w.effect); abil.push(w); } }
     const b = bossOf(f, abil, []);
     b.abil.eo = 1; // from the game's tables: no attack order
+    b.st = statsOf(p0);
     return b;
   }
 
@@ -248,6 +265,35 @@ async function cmdBuild() {
     te.rows[key] = [e.name, 'EO', e.release || '', e.art || '', groupsOut.length, groupsOut.reduce((m, g) => m + g.bosses.length, 0), 0, weak.join(','), races.join(','), groupsOut.map(g => g.label).join('|'), groupsOut.some(g => g.rule) ? 1 : 0];
     keep.add(key);
   }
+  // the wiki events Exvius Offline also has: each boss's exact ATK, DEF, MAG and SPR from the same tables, matched by its
+  // HP (exact), else by name, among every enemy of the event's battles
+  const wiki = { events: 0, bosses: 0, matched: 0, byName: 0 };
+  // fallback: the same English name and exactly the same HP anywhere in the monster table (a battle whose enemy groups
+  // the tables lack)
+  const byNameHp = new Map();
+  for (const [m, ps] of partsOf) {
+    const hp = ps.reduce((a, p) => a + (+p[F.hp] || 0), 0), st = statsOf([...ps].sort((p, q) => +p[F.part] - +q[F.part])[0]);
+    if (!st) continue;
+    for (const n of new Set([monName[m], monName[`${m}A`], modelName.get(modelOf.get(m))].filter(Boolean))) byNameHp.set(`${String(n).toLowerCase()}|${hp}`, st);
+  }
+  const areasOf = new Map(Object.keys(te.rows).filter(k => !/^(eo|q)-/.test(k)).map(k => [k, []]));
+  for (const e of offline.events) if (areasOf.has(e.key)) areasOf.get(e.key).push(e.area);
+  for (const [key, areas] of areasOf) {
+    const file = path.join(DATA, 'team-events', `${key}.json`), d = await readJson(file).catch(() => null);
+    if (!d) continue;
+    const mons = [];
+    for (const a of areas) { const o = await readJson(path.join(DATA, 'offline', 'events', `${a}.json`)).catch(() => null); for (const bt of o?.battles || []) mons.push(...allMons(bt.id)); }
+    let hit = 0;
+    for (const g of d.groups) for (const b of g.bosses) {
+      wiki.bosses++;
+      const hp = +b.hp || 0, nm = String(b.name || '').toLowerCase();
+      const m = (hp && mons.find(x => x.hp === hp && x.st)) || mons.find(x => x.st && x.names.includes(nm) && (!hp || Math.abs(x.hp - hp) / hp < 0.05));
+      const st = m?.st || (hp && byNameHp.get(`${nm}|${hp}`));
+      if (st) { b.st = st; hit++; if (!m) wiki.byName++; } else delete b.st;
+    }
+    if (hit) { await writeJson(file, d); wiki.events++; wiki.matched += hit; }
+  }
+  log(`wiki events: exact stats for ${wiki.matched} of ${wiki.bosses} bosses on ${wiki.events} wiki events (${wiki.byName} by name and HP alone)`);
   for (const f of await fs.readdir(path.join(DATA, 'team-events'))) if (f.startsWith('eo-') && !keep.has(f.replace(/\.json$/, ''))) await fs.unlink(path.join(DATA, 'team-events', f));
   te.about = TE_ABOUT; te.fields = TE_FIELDS;
   await writeJson(path.join(DATA, 'team-events.json'), te);

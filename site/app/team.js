@@ -13,7 +13,7 @@ import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped, isOffline } from './offline.js';
-import { gearData, gearCards, gearList, fightOf, passivesData } from './teamgear.js';
+import { gearData, gearCards, gearList, fightOf, passivesData, damageEstimate, CHAIN } from './teamgear.js';
 import { openExport } from './teamsave.js';
 import { rulesData, ruleOf, barred, problems, rankIn } from './partyrules.js';
 
@@ -36,10 +36,10 @@ function teamData() {
     const FAM = tu.families;
     const list = s => (s || '').split(',').filter(Boolean);
     const decode = r => {
-      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl, nm, party] = r;
+      const [tiers, levels, powP, powM, els, imp, imb, kil, own, ails, stats, elsP, elsM, resEl, nm, party, raw] = r;
       const lv = {};
       FAM.forEach((f, i) => (lv[f] = +levels[i] || 0));
-      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl), nm: nm || '', sp: /(^|,)_S:1/.test(nm || ''), party: { ptank: +(party || '')[0] || 0, mtank: +(party || '')[1] || 0 } };
+      return { tiers: tiers.split(' '), lv, powP, powM, els: list(els), imp: kv(imp), imb: list(imb), kil: kv(kil), own: list(own), ails: list(ails), stats: stats || null, elsP: list(elsP), elsM: list(elsM), resEl: kv(resEl), nm: nm || '', sp: /(^|,)_S:1/.test(nm || ''), party: { ptank: +(party || '')[0] || 0, mtank: +(party || '')[1] || 0 }, raw: raw || '' };
     };
     const cache = new Map();
     const profiles = id => {
@@ -538,6 +538,7 @@ export async function teamView() {
   const whyEl = h('div');
   const leadEl = h('div');
   const gearEl = h('div');
+  const estEl = h('div.test'); // the damage estimate, at the foot of Damage and elements: it needs the suggested gear
 
   async function loadEvent() {
     EV = st.ev ? await load(`data/team-events/${st.ev}.json`) : null;
@@ -1320,6 +1321,37 @@ export async function teamView() {
     let ok = false; try { ok = document.execCommand('copy'); } catch {}
     ta.remove(); return ok;
   }
+  // the damage estimate against one boss of the fight (teamgear.js damageEstimate): per turn, turns to kill, and why
+  function drawEstimate(cards, c) {
+    const bosses = EV ? bossesNow() : [];
+    if (!bosses.length) { put(estEl); return; }
+    if (st.eb == null || !bosses[st.eb]) st.eb = bosses.reduce((bi, b, i) => ((+b.hp || 0) > (+bosses[bi].hp || 0) ? i : bi), 0);
+    const boss = bosses[st.eb], pd = partyDmg(party(), c);
+    const elOf = m => { const r = pd.rows.find(x => x[0] === m); const el = r?.[2] || null; return [el, el && pd.imp[el] ? pd.imp[el][0] : 0]; };
+    const E = damageEstimate(cards.map(x => x.dmgIn).filter(Boolean), boss, elOf);
+    const n = v => fmt.compact(Math.round(v));
+    const pick = bosses.length > 1 ? h('div.fg-chips', { role: 'group', 'aria-label': 'Boss' }, bosses.map((b, i) => h('button.chip', { type: 'button', 'aria-pressed': String(i === st.eb), onclick() { st.eb = i; drawEstimate(cards, c); } }, b.name))) : null;
+    const brk = (v, now, k, p) => `${k} ${fmt.num(v)}${p ? ` → ${fmt.num(Math.round(now))} after a${/^(8|11|18)/.test(String(p)) ? 'n' : ''} ${p}% break` : ''}`;
+    const anyChain = E.rows.some(r => r.chain);
+    put(estEl, h('h3.sub', 'Damage estimate'), pick,
+      E.rows.length ? [
+        h('p.test-sum', h('b', `About ${n(E.total)} a turn`), E.hp ? [` against ${boss.name}'s ${n(E.hp)} HP: `, h('b', `${E.turns} turn${E.turns === 1 ? '' : 's'}`), ' to win'] : ` against ${boss.name}`,
+          anyChain ? [' · chained: about ', h('b', `${n(E.chained)} a turn`), E.hp ? `, ${E.turnsChained} turn${E.turnsChained === 1 ? '' : 's'}` : ''] : '', '.'),
+        E.hp && E.total > E.hp * 20 ? h('p.small.dim', `That is over ${fmt.num(Math.floor(E.total / E.hp))} times its HP: this fight came before skills grew this strong, so any of these units wins it in one turn. (The game also caps a single hit at about 2.1 billion, so the very large figures would not show in full.)`) : null,
+        h('p.small.dim', `${boss.name}: `, brk(E.def, E.defNow, 'DEF', E.brkD), ' · ', brk(E.spr, E.sprNow, 'SPR', E.brkS),
+          E.exact ? ' (its own stats, from Exvius Offline\'s tables)' : ' (no stats for this boss: typical values for its HP, so treat the numbers as rough)',
+          E.buffA || E.buffM ? ` · party buff ATK +${E.buffA}%, MAG +${E.buffM}% (on base stats)` : ''),
+        h('div.tbl-wrap', h('table.tbl.test-tbl', h('caption.sr', 'Damage per turn by unit'),
+          h('thead', h('tr', ['Unit', 'Attack', 'A turn', 'How'].map(t => h('th', { scope: 'col' }, t)))),
+          h('tbody', E.rows.map(r => h('tr', h('th', { scope: 'row' }, r.m.name),
+            h('td', `${r.kind === 'P' ? 'Physical' : 'Magic'}${r.el ? ` · ${elCfg(r.el).label}` : ''}`),
+            h('td.num', n(r.per), r.chain ? h('span.dim.small', ` (×${CHAIN} chained)`) : null),
+            h('td.small', `${r.kind === 'P' ? 'ATK' : 'MAG'} ${fmt.num(Math.round(r.stat))}² ÷ ${r.kind === 'P' ? 'DEF' : 'SPR'} ${fmt.num(Math.round(r.def))} × ${r.mod}x${r.cast > 1 ? ` (${r.cast} casts)` : ''}`
+              + `${r.kill ? ` × killers +${Math.round(r.kill)}%` : ''}${r.el ? ` × ${elCfg(r.el).label.toLowerCase()} ${r.elF.toFixed(2)}${r.imp ? ` (imperil ${r.imp}%)` : ''}` : ''} × level ${r.lvl.toFixed(2)}`)))))),
+        h('p.fine', 'The game\'s damage formula as players documented it: ATK² ÷ DEF (MAG² ÷ SPR for magic), times the best attack a turn from the unit\'s skills (with its casts), its killers and the suggested gear\'s, the element against the boss\'s resistance with the party\'s imperil, the level factor and the average random spread. ',
+          `A chain with a partner of the same chain family multiplies it again (the game caps it at ×4; ×${CHAIN} is a steady average). It leaves out Limit Bursts, turns spent on buffs, breaks and imperils, espers, and skills that grow over turns, so treat it as a guide.`),
+      ] : h('p.dim', 'Nobody in the party has a damage skill the builder can read.'));
+  }
   async function drawGear(c) {
     const run = ++gearRun, ms = party();
     const r = evRow();
@@ -1328,7 +1360,8 @@ export async function teamView() {
       h('span', r?.start ? `Only gear out by the event (${fmt.date(r.start, true)}, ${r.server === 'JP' ? 'Japan: Global dates less a year' : 'Global'})` : 'Only gear out by the event')) : null;
     const intro = why(EV ? 'A suggested set of equipment and materia for each member against this fight: weapons of the elements the bosses are weak to (never ones they resist), killers for their races, resistance to the elements and ailments they use, and the stats each unit\'s job needs. Picking units ignores gear.'
       : 'A suggested set of equipment and materia for each member, for the stats its job needs. Pick an event to aim it at a fight (elements, killers, resistances).');
-    if (!ms.length) { put(gearEl, intro, toggle, h('p.dim', 'Add units to the party to see gear for them.')); return; }
+    if (!ms.length) { put(gearEl, intro, toggle, h('p.dim', 'Add units to the party to see gear for them.')); put(estEl); return; }
+    if (EV) put(estEl, h('h3.sub', 'Damage estimate'), h('p.dim', 'Working out gear first…')); else put(estEl);
     put(gearEl, intro, toggle, h('p.dim', 'Working out gear…'));
     const [items, P] = await Promise.all([gearData(), passivesData()]);
     if (run !== gearRun) return;
@@ -1358,6 +1391,7 @@ export async function teamView() {
     // Exvius Offline side with a save imported: write this party and its gear into the save (teamsave.js)
     const exportBtn = readAccount() && cards.some(x => x.gearSet && !x.gearSet.friend) ? h('button.btn.sm.tg-copy', { type: 'button', onclick: () =>
       openExport({ party: ms, leadId: (leadM && ms.includes(leadM) ? leadM : ms.find(x => !x.friend))?.id, items, fight, P, cards }) }, 'Export to save…') : null;
+    drawEstimate(cards, c);
     put(gearEl, intro, toggle, h('div.tg-acts', copyBtn, exportBtn), cards,
       h('p.fine', 'From every Global item and materia', cut ? ` out by ${fmt.date(cut.date, true)}` : '', ' (dates marked ~ are estimated from the items around them). It does not know which items you own, ',
         'and it leaves out espers, gear enhancements and conditions other than the weapon held. The unit\'s own passives are counted first. Exclusive gear (a unit\'s own TMR or STMR) is only suggested for that unit.'));
@@ -1376,7 +1410,7 @@ export async function teamView() {
     section('t-lead', 'Leader skill', 'gold', leadEl),
     section('t-event', 'Build for an event', 'red', evEl),
     section('t-cover', 'What the party covers', 'cyan', covEl),
-    section('t-dmg', 'Damage and elements', 'nv', dmgEl),
+    section('t-dmg', 'Damage and elements', 'nv', dmgEl, estEl),
     section('t-stats', 'Party stats', 'steel', statEl),
     section('t-weak', 'Weak spots', 'red', weakEl),
     section('t-why', 'Why each one is in', 'green', whyEl),
