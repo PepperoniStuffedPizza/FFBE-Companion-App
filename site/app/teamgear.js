@@ -160,7 +160,7 @@ function evaluate(rest, x, wpn, shield, U) {
   const hits = role === 'phys' || role === 'mag' || role === 'hybrid';
   if (hits && f.races.length) {
     const k = kind => f.races.reduce((a, r) => a + Math.min(300, fx(`k${kind}~${r}`)), 0) / f.races.length;
-    v += role === 'hybrid' ? 0.5 * (Math.log(1 + k('P') / 100) + Math.log(1 + k('M') / 100)) : Math.log(1 + k(role === 'phys' ? 'P' : 'M') / 100);
+    v += (U.boost?.kill || 1) * (role === 'hybrid' ? 0.5 * (Math.log(1 + k('P') / 100) + Math.log(1 + k('M') / 100)) : Math.log(1 + k(role === 'phys' ? 'P' : 'M') / 100));
   }
   // a weapon's element joins every physical hit (several elements share out the boss's resistances)
   if (role === 'phys' || role === 'hybrid') {
@@ -495,7 +495,8 @@ export function rolesFor(m) {
   return [...new Set(out)];
 }
 // cards: the first pass (gearCards without a plan), est: damageEstimate on it (or null), userRoles: { member key: role }
-export function partyPlan(cards, fight, est, userRoles = {}) {
+// turn: { n: the mission's limit, turns: the party's now } when a turn-limit mission is ticked and the party falls short
+export function partyPlan(cards, fight, est, userRoles = {}, turn = null) {
   const ins = cards.map(c => c.party).filter(Boolean), ms = ins.map(x => x.m);
   const plan = {}, notes = [];
   const lvMax = f => Math.max(0, ...ms.map(m => m.p.lv[f] || 0));
@@ -547,7 +548,81 @@ export function partyPlan(cards, fight, est, userRoles = {}) {
   if (fight.any && Math.max(lvMax('ptank'), lvMax('mtank')) < 2 && (fight.dmgW?.[0] || 0) > 0) for (const x of mine.filter(y => roleNow(y) !== 'tank')) {
     const b = plan[x.m.key].boost; b.w.DEF = (b.w.DEF || 0) + 0.15 * fight.phys; b.w.SPR = (b.w.SPR || 0) + 0.15 * (1 - fight.phys); plan[x.m.key].why.push('a little more DEF and SPR (no one covers the others)');
   }
+  // a turn-limit mission the party misses: its damage dealers lean on damage (their main stat and killers count more)
+  if (turn && turn.turns > turn.n) for (const x of mine.filter(y => DMG.has(roleNow(y)))) {
+    const b = plan[x.m.key].boost, r = roleNow(x);
+    if (r !== 'mag') b.w.ATK = (b.w.ATK || 0) + (r === 'hybrid' ? 0.4 : 0.6);
+    if (r !== 'phys') b.w.MAG = (b.w.MAG || 0) + (r === 'hybrid' ? 0.4 : 0.6);
+    b.kill = 1.5;
+    plan[x.m.key].why.push(`more damage (the mission's ${turn.n} turns; about ${Number.isFinite(turn.turns) ? turn.turns : 'too many'} now)`);
+  }
   return { plan, notes };
 }
 // whether a plan changes anything for a member (a role other than its own, or a boost)
-export const planChanges = p => !!p && (p.role !== p.base || Object.keys(p.boost.res).length || Object.keys(p.boost.ail).length || Object.keys(p.boost.w).length || !!p.boost.regen);
+export const planChanges = p => !!p && (p.role !== p.base || Object.keys(p.boost.res).length || Object.keys(p.boost.ail).length || Object.keys(p.boost.w).length || !!p.boost.regen || !!p.boost.kill);
+
+/* ---------- a turn-limit mission ("Clear within 5 turns", 2026-12-21) ----------
+   Only when such a mission is ticked. The turns the party needs: for each wave of the quest (an event's groups named
+   "Wave …"; otherwise the fight chosen alone), its bosses' HP together over the damage a turn against its strongest
+   boss, rounded up, added up. moreFor: how much more damage a turn the party needs to make the limit (1 = on track). */
+// elOfFor(boss): the element lookup (damageEstimate's elOf) to use against that boss; k: a factor on the damage (TURN_K)
+export function turnsFor(ins, waves, elOfFor, k = 1) {
+  const per = waves.map(w => {
+    const boss = w.bosses.reduce((a, b) => ((+b.hp || 0) > (+a?.hp || 0) ? b : a), null);
+    const hp = w.bosses.reduce((a, b) => a + (+b.hp || 0), 0);
+    const E = boss ? damageEstimate(ins, boss, elOfFor(boss)) : null;
+    return { label: w.label, hp, total: (E?.total || 0) * k, chained: (E?.chained || 0) * k };
+  });
+  const count = (f, key = 'total') => per.reduce((a, w) => a + (w.hp ? (w[key] > 0 ? Math.ceil(w.hp / (w[key] * f)) : Infinity) : 0), 0);
+  return { per, turns: count(1), chained: count(1, 'chained'), count };
+}
+export function moreFor(t, n) {
+  if (t.turns <= n) return 1;
+  if (!Number.isFinite(t.turns)) return Infinity;
+  let lo = 1, hi = 2;
+  while (t.count(hi) > n && hi < 1e7) hi *= 2;
+  for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (t.count(mid) > n) lo = mid; else hi = mid; }
+  return hi;
+}
+// the same count, fast, for auto-pick (thousands of parties): base stats with the party's best buff and break, the best
+// element with the party's imperils, no gear, killers or chains (k scales it to what gear adds, TURN_K)
+const rawC = new WeakMap(), rawP = m => { let r = rawC.get(m.p); if (!r) rawC.set(m.p, (r = rawOf(m))); return r; };
+export function quickTurns(ms, waves, k = 1) {
+  let bA = 0, bM = 0, kD = 0, kS = 0;
+  const imp = {};
+  for (const m of ms) {
+    const r = rawP(m); bA = Math.max(bA, r.bATK); bM = Math.max(bM, r.bMAG); kD = Math.max(kD, r.kDEF); kS = Math.max(kS, r.kSPR);
+    for (const [e, p] of Object.entries(m.p.imp || {})) imp[e] = Math.max(imp[e] || 0, +p || 0);
+  }
+  kD = Math.min(95, kD); kS = Math.min(95, kS);
+  let turns = 0;
+  for (const w of waves) {
+    const boss = w.top ??= w.bosses.reduce((a, b) => ((+b.hp || 0) > (+a?.hp || 0) ? b : a), null);
+    const hp = w.hp ??= w.bosses.reduce((a, b) => a + (+b.hp || 0), 0);
+    if (!hp || !boss) continue;
+    const [, DEF, , SPR] = bossStats(boss).st, def = Math.max(1, DEF * (1 - kD / 100)), spr = Math.max(1, SPR * (1 - kS / 100));
+    let tot = 0;
+    for (const m of ms) {
+      const r = rawP(m), base = m.p.stats || [], lvl = 1 + levelOf(m.tier) / 100;
+      let elF = 1;
+      for (const e of m.p.els || []) { const rv = boss.res?.[e], res = rv === 'null' ? 100 : +rv || 0; elF = Math.max(elF, 1 - (res - (imp[e] || 0)) / 100); }
+      const atk = (base[2] || 0) * (1 + bA / 100), mag = (base[4] || 0) * (1 + bM / 100);
+      tot += Math.max(r.P ? atk * atk / def * r.P : 0, r.M ? mag * mag / spr * r.M : 0) * elF * lvl * 0.925;
+    }
+    turns += tot > 0 ? Math.ceil(hp / (tot * k)) : Infinity;
+  }
+  return turns;
+}
+// the party's best element against a boss, with the party's own imperils: a quick stand-in for the page's element plan
+export const quickElOf = (ms, boss) => {
+  const imp = {};
+  for (const m of ms) for (const [e, p] of Object.entries(m.p.imp || {})) imp[e] = Math.max(imp[e] || 0, +p || 0);
+  return m => {
+    let best = [null, 0], bf = 1;
+    for (const e of m.p.els || []) {
+      const rv = boss?.res?.[e], res = rv === 'null' ? 100 : +rv || 0, f = 1 - (res - (imp[e] || 0)) / 100;
+      if (f > bf) { bf = f; best = [e, imp[e] || 0]; }
+    }
+    return best;
+  };
+};

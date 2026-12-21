@@ -29,7 +29,8 @@ const stub = `const G = { cfg: ${JSON.stringify({ team: game.team, elements: gam
 const STATS = [], load = async () => null, rows = x => x, h = () => null, img = () => null, fmt = {}, store = { get() {}, set() {} },
   toast = () => {}, search = () => [], cmp = () => 0, section = () => null, why = () => null, pill = () => null, jumpBar = () => null,
   readBox = () => ({ units: {} }), bestForm = () => null, setReserve = () => {}, unitIndex = async () => null, standStage = () => null,
-  eventArt = async () => null, artFor = () => null, bannerImg = () => null, readAccount = () => null, scoped = k => k;
+  eventArt = async () => null, artFor = () => null, bannerImg = () => null, readAccount = () => null, scoped = k => k,
+  quickTurns = (...a) => globalThis.__quickTurns(...a); // teamgear.js's, set once that module is loaded (gear tests)
 `;
 const body = src.slice(0, cut).replace(/^import .*$/gm, '');
 const tmp = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'teamtest-')), 'score.mjs');
@@ -91,13 +92,12 @@ await test('auto-pick: against a fire-weak, ice-resistant boss the fire hitter b
 console.log('   missions');
 const base = [{ k: 'dmg', w: 2 }, { k: 'fam', fam: 'lb', min: 1, w: 0.5 }, { k: 'fam', fam: 'raise', min: 1, w: 0.8 }, { k: 'fam', fam: 'mitig', min: 2, w: 2 }, { k: 'fam', fam: 'breaks', min: 2, w: 2 }];
 await test('no mission ticked: the needs are left exactly as they are', () => assert.equal(T.withMissions(base, []), base));
-await test('turn limit: damage and breaks x1.5, defence unchanged, the original list untouched', () => {
-  const ns = T.withMissions(base, [{ k: 'turns', n: 5, t: 'Clear within 5 turns' }]);
-  near(ns.find(n => n.k === 'dmg').w, 3, 'dmg');
-  near(ns.find(n => n.fam === 'breaks').w, 3, 'breaks');
-  near(ns.find(n => n.fam === 'mitig').w, 2, 'mitig');
-  near(base[0].w, 2, 'original dmg weight');
-  assert.match(ns.find(n => n.k === 'dmg').why, /Mission: Clear within 5 turns/);
+await test('turn limit: one "turns" need with the tightest limit ticked, the other needs and the original list untouched', () => {
+  const ns = T.withMissions(base, [{ k: 'turns', n: 8, t: 'Clear within 8 turns' }, { k: 'turns', n: 5, t: 'Clear within 5 turns' }]);
+  const t = ns.filter(n => n.k === 'turns');
+  assert.equal(t.length, 1); assert.equal(t[0].n, 5); assert.match(t[0].why, /Mission: Clear within 5 turns/);
+  near(ns.find(n => n.k === 'dmg').w, 2, 'dmg'); near(ns.find(n => n.fam === 'breaks').w, 2, 'breaks');
+  assert.equal(base.length, 5, 'original list');
 });
 await test('No KOs: mitigation x1.3, raise halved', () => {
   const ns = T.withMissions(base, [{ k: 'noko', t: 'No KO' }]);
@@ -519,6 +519,11 @@ await test('party plan: a weak hitter with breaks is geared for support, gaps (e
   const q = Gr.partyPlan([card(top), card(healer), card(tank)], f, null).plan;
   assert.ok(!q[top.key].boost.res.fire && !q[top.key].boost.ail.stop && !q[top.key].boost.w.HP);
   assert.equal(Gr.planChanges(q[top.key]), false);
+  // a turn limit it falls short of: the damage dealers lean on damage and killers; on track, nothing changes
+  const tp = Gr.partyPlan([card(top), card(healer), card(tank)], f, null, {}, { n: 5, turns: 12 }).plan[top.key];
+  assert.equal(tp.boost.kill, 1.5); assert.ok((tp.boost.w.ATK || 0) > 0 || (tp.boost.w.MAG || 0) > 0);
+  assert.ok(tp.why.some(w => /the mission's 5 turns; about 12 now/.test(w)), tp.why.join('; ')); assert.ok(Gr.planChanges(tp));
+  assert.ok(!Gr.partyPlan([card(top), card(healer), card(tank)], f, null, {}, { n: 5, turns: 4 }).plan[top.key].boost.kill);
   // your pick wins over the suggestion
   assert.equal(Gr.partyPlan([card(top), card(weak), card(tank)], f, est, { [weak.key]: 'phys' }).plan[weak.key].role, 'phys');
   // the plan reaches the optimizer: geared as a tank, HP and DEF count more than ATK
@@ -526,6 +531,23 @@ await test('party plan: a weak hitter with breaks is geared for support, gaps (e
   const h1 = hitter({ name: 'Swapper' });
   assert.equal(pick(h1, fightW({}), items).R?.name, 'Big Sword');
   assert.equal(Gr.optimize(h1, fightW({}), items, {}, { role: 'tank' }).set.R?.name, 'Heavy Sword');
+});
+globalThis.__quickTurns = Gr.quickTurns;
+await test('turn limit: turns per wave, how much more damage it needs, and the score leaning on damage however far off', () => {
+  const unit = (name, raw, stats) => { const m = mk(name); m.tier = '7'; m.p.stats = stats; m.p.raw = raw; return m; };
+  const a = unit('Hitter', '10|0|1|0|0|0|0|0|0|0', [0, 0, 100, 0, 0, 0]);
+  // 100² ÷ 100 × 10 × 2.2 (level 120) × 0.925 = 2035 a turn
+  const waves = [{ label: 'Wave 1', bosses: [{ name: 'A', hp: 10000, st: [1, 100, 1, 100] }] }, { label: 'Wave 2', bosses: [{ name: 'B', hp: 5000, st: [1, 100, 1, 100] }, { name: 'C', hp: 5000, st: [1, 100, 1, 100] }] }];
+  const t = Gr.turnsFor([{ m: a, tot: {}, kil: {} }], waves, () => () => [null, 0]);
+  near(t.per[0].total, 2035, 'a turn', 1e-6); assert.equal(t.turns, 5 + 5, 'ceil(10000 / 2035) each wave');
+  assert.equal(Gr.moreFor(t, 10), 1, 'on track');
+  const more = Gr.moreFor(t, 4); assert.ok(t.count(more) <= 4 && t.count(more * 0.98) > 4, `more ${more}`);
+  assert.equal(Gr.quickTurns([a], JSON.parse(JSON.stringify(waves))), 10, 'the quick count agrees without gear');
+  // the need: 1 on track, shrinking but never 0 when short, more damage always scores higher
+  const n = { k: 'turns', n: 1, waves }, c = T.ctxOf([], null, []);
+  assert.equal(T.meet({ ...n, n: 10 }, [a], c).s, 1);
+  const weak = unit('Weak', '1|0|1|0|0|0|0|0|0|0', [0, 0, 100, 0, 0, 0]), s1 = T.meet(n, [a], c).s, s2 = T.meet(n, [weak], c).s;
+  assert.ok(s1 < 1 && s2 > 0 && s2 < s1, `${s1} > ${s2} > 0`);
 });
 await test('damage estimate: the formula on a mock party (breaks, buffs, killers, element, imperil, level, chain)', () => {
   const unit = (name, raw, stats, kit = []) => { const m = mk(name, { kit }); m.tier = '7'; m.p.stats = stats; m.p.raw = raw; return m; };
@@ -1163,6 +1185,25 @@ if (process.argv.includes('--browser')) {
     assert.ok(await p.locator('#t-cover').evaluate(e => e.classList.contains('folded')), 'remembered');
     await p.locator('a.jump[data-id="t-cover"]').click();
     assert.ok(await p.locator('#t-cover').evaluate(e => !e.classList.contains('folded')), 'its tab opens it');
+  });
+  await test('turn-limit mission on the page: the check under the estimate, the mission list, and auto-pick leaning on damage', async () => {
+    const run = async ms => {
+      await p.goto(`http://localhost:8765/#/team?u=,,,,&fr=&ev=city-of-daemons${ms}&gd=0&pool=all`); await p.reload();
+      await p.waitForSelector('.tbring-r'); await p.waitForTimeout(300); await auto();
+      await p.waitForSelector('.tg-party', { timeout: 90000 });
+    };
+    await run('&ms=3');
+    await p.waitForSelector('.test-turn', { timeout: 60000 });
+    const t = await p.locator('.test-turn').innerText();
+    assert.match(t, /Mission "Clear within 5 turns total": about \d+ turns \(Wave 1: \d+, Wave 2: \d+\)/);
+    const withMis = +t.match(/about (\d+) turns/)[1];
+    await p.waitForFunction(() => /turns with the suggested gear/.test(document.querySelector('.tmis')?.innerText || ''), null, { timeout: 30000 });
+    await run('&ms=');
+    assert.equal(await p.locator('.test-turn').count(), 0, 'no mission ticked: no check');
+    // the same party without the mission, counted against the same limit
+    await p.locator('.tmis-r').nth(3).locator('input').check(); await p.waitForSelector('.test-turn', { timeout: 90000 });
+    const without = +(await p.locator('.test-turn').innerText()).match(/about (\d+) turns/)[1];
+    assert.ok(withMis < without, `auto-pick with the mission: ${withMis} turns, without: ${without}`);
   });
   await test('party cards: what each unit brings, its fit, where it comes from and its six stats; no unit reaches past its card', async () => {
     await go(`ev=${EVS[2]}`); await auto();

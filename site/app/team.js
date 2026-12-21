@@ -13,7 +13,7 @@ import { unitIndex, standStage } from './units.js';
 import { eventArt, artFor, bannerImg } from './events.js';
 import { readAccount } from './save.js';
 import { scoped, isOffline } from './offline.js';
-import { gearData, gearCards, gearList, fightOf, passivesData, damageEstimate, CHAIN, partyPlan, planChanges, ROLE_WORDS, lower } from './teamgear.js';
+import { gearData, gearCards, gearList, fightOf, passivesData, damageEstimate, CHAIN, partyPlan, planChanges, ROLE_WORDS, lower, turnsFor, moreFor, quickElOf, quickTurns } from './teamgear.js';
 import { openExport } from './teamsave.js';
 import { rulesData, ruleOf, barred, problems, rankIn } from './partyrules.js';
 
@@ -255,8 +255,19 @@ export function partyDmg(ms, c) {
 // one need against the party: s in 0..1, and who answers it
 // a member's level at a job. n.party: the hits are party-wide, so only a cover for every ally at once counts
 const lvOf = (m, n) => (n.party ? Math.min(m.p.lv[n.fam] || 0, m.p.party?.[n.fam] || 0) : m.p.lv[n.fam] || 0);
+// how much the gear multiplies the party's damage a turn: the last estimate with gear over the same party without (drawEstimate),
+// so auto-pick can count turns before any gear is worked out
+let TURN_K = 10;
 function meet(n, ms, c) {
   if (c.noMag) ms = ms.map(nmView);
+  // a turn-limit mission: fully met when the party's damage (quick estimate, scaled by TURN_K) clears every wave within
+  // the limit; short of it, by how many times over the limit on a log scale that never reaches 0 (twice the limit 0.77,
+  // ten times 0.5, a hundred times 0.33): the estimate runs low for late fights, so a far-off party still sorts by damage
+  if (n.k === 'turns') {
+    if (!n.waves?.length || !ms.length) return { s: 0, by: [] };
+    const t = quickTurns(ms, n.waves, TURN_K);
+    return { s: t <= n.n ? 1 : Number.isFinite(t) ? 1 / (1 + Math.log10(t / n.n)) : 0, by: ms, turns: t };
+  }
   // a unit's element resistance and imperil count only on the fight's elements, as the page shows them (fightView),
   // so the fit, the alternatives and auto-pick agree
   if (c.els || c.impEls) ms = ms.map(m => fightView(m, c.fv ??= { els: c.els, impEls: c.impEls }));
@@ -351,9 +362,10 @@ function withMissions(needs, mis) {
   const famIn = ids => n => n.k === 'fam' && ids.includes(n.fam);
   const want = (fid, w, m, min = 2) => { const n = ns.find(famIn([fid])); if (n) { n.w = Math.max(n.w, w); n.min = Math.max(n.min || 1, min); note(n, m); } else ns.push({ k: 'fam', fam: fid, min, w, why: why(m) }); };
   for (const m of mis) {
+    // a turn limit: the party's damage against the quest's HP, counted in turns (meet 'turns'); the tightest one ticked
     if (m.k === 'turns') {
-      bump(n => ['dmg', 'el', 'neutral', 'reflect', 'race'].includes(n.k) || famIn(['breaks', 'imperil', 'buffs'])(n), 1.5, m);
-      if (!ns.some(n => n.k === 'dmg')) ns.push({ k: 'dmg', w: 3, why: why(m) });
+      const t = ns.find(n => n.k === 'turns');
+      if (!t) ns.push({ k: 'turns', n: m.n, t: m.t, w: 10, why: why(m) }); else if (m.n < t.n) Object.assign(t, { n: m.n, t: m.t, why: why(m) });
     } else if (m.k === 'lb') want('lb', 2, m);
     else if (m.k === 'nolb') ns = ns.filter(n => !famIn(['lb'])(n));
     else if (m.k === 'noko') { bump(n => famIn(['mitig', 'heal', 'guard', 'ptank', 'mtank', 'elres'])(n) || n.k === 'resel', 1.3, m); bump(famIn(['raise']), 0.5); }
@@ -555,7 +567,17 @@ export async function teamView() {
   const goalOf = () => T.goals.find(g => g.id === st.goal) || null;
   const noGoal = () => !EV && !goalOf();
   const misOn = () => (EV?.missions ? [...st.ms].map(i => EV.missions[i]).filter(Boolean) : []);
-  const needsNow = () => (EV ? withMissions(EV.groups[st.d ?? EV.groups.length - 1]?.needs || [], misOn()) : goalOf()?.needs || []);
+  // the waves a turn limit counts: every group of an event whose groups are waves ("Wave 1", "Wave 2"…), else the fight chosen
+  const turnWaves = () => {
+    if (!EV) return [];
+    const gs = EV.groups.length > 1 && EV.groups.every(g => /^wave\b/i.test(g.label || '')) ? EV.groups : [EV.groups[st.d ?? EV.groups.length - 1]];
+    return gs.filter(g => g?.bosses?.length).map(g => ({ label: g.label, bosses: g.bosses }));
+  };
+  const needsNow = () => {
+    const ns = EV ? withMissions(EV.groups[st.d ?? EV.groups.length - 1]?.needs || [], misOn()) : goalOf()?.needs || [];
+    for (const n of ns) if (n.k === 'turns') n.waves = turnWaves();
+    return ns;
+  };
   const bossesNow = () => (EV ? EV.groups[st.d ?? EV.groups.length - 1]?.bosses || [] : []);
   // five: the friend slot is empty and won't be filled, so only the party's five units fight
   const ctxNow = needs => Object.assign(ctxOf(needs, EV, bossesNow(), misOn()), { five: !st.friend && !st.fillFriend });
@@ -684,7 +706,7 @@ export async function teamView() {
         if (n.k === 'dmg' && bits.some(x => / damage$/.test(x))) continue; // "Fire damage" already says it
         const b = n.k === 'fam' ? fam(n.fam).label : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `${n.races[0]} killer`
           : n.k === 'dmg' ? 'Damage' : n.k === 'neutral' ? 'Neutral damage' : n.k === 'reflect' ? 'Hits past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resist`
-          : n.k === 'has' || n.k === 'spell' || n.k === 'deal' ? 'Mission' : null;
+          : n.k === 'has' || n.k === 'spell' || n.k === 'deal' ? 'Mission' : n.k === 'turns' ? 'Turn limit' : null;
         if (b && !bits.includes(b)) bits.push(b);
       }
       out.push(h('span.tslot-brings', bits.length ? bits.join(' · ') : 'Backs up others'), h('span.tslot-fit', { 'data-low': adds > 0 ? null : '1' }, adds > 0 ? `+${adds}% fit` : 'adds little'));
@@ -1020,7 +1042,8 @@ export async function teamView() {
       if (m.k === 'has' || m.k === 'spell') { const r = meet(m.k === 'has' ? { k: 'has', ids: m.ids } : { k: 'spell' }, ms, c); return r.by.length ? ['have', r.by.map(x => x.name).join(', ')] : ['gap', ms.length ? 'Nobody in this party' : 'Needed']; }
       if (m.k === 'deal') { const r = meet({ k: 'el', el: m.el }, ms, c); return r.s > 0.3 ? ['have', r.by.map(x => x.name).join(', ')] : ['gap', ms.length ? 'Nobody in this party' : 'Needed']; }
       if (m.k === 'nomagic') return ['note', `Units are scored without their spells${m.school ? ' (the builder cannot tell spell schools apart, so all of them)' : ''}`];
-      if (m.k === 'turns' || m.k === 'noko' || m.k === 'items' || m.k === 'lb' || m.k === 'nolb') return ['note', 'Weighed into what to bring'];
+      if (m.k === 'turns') { const t = lastTurn && lastTurn.n === m.n ? lastTurn : null; return !t ? ['note', 'Checked against the damage estimate once the gear is worked out'] : t.turns <= m.n ? ['have', `About ${t.turns} turn${t.turns === 1 ? '' : 's'} with the suggested gear`] : ['gap', Number.isFinite(t.turns) ? `About ${t.turns} turns with the suggested gear` : 'The party can\'t clear it: no damage the builder can read']; }
+      if (m.k === 'noko' || m.k === 'items' || m.k === 'lb' || m.k === 'nolb') return ['note', 'Weighed into what to bring'];
       if (m.k === 'esper') return ['note', 'Any esper does: not checked'];
       return ['note', 'Not checked by the builder'];
     };
@@ -1082,7 +1105,7 @@ export async function teamView() {
         // one entry per attack (a five-column table broke words on phones): the name with its target, type and element, then the effect
         h('ul.tatk-l', a.list.map(([name, eff, tgt, type, el]) => h('li', h('b', name), [tgt, type, el].filter(Boolean).length ? h('span.tatk-tags', [tgt, type, el].filter(Boolean).join(' · ')) : null, eff ? h('p', eff) : null)))) : null);
   }
-  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.party ? ' for the whole party' : '') + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k === 'has' ? `A unit with ${n.what}` : n.k === 'spell' ? 'A unit that casts magic' : n.k);
+  const needLabel = n => (n.k === 'fam' ? fam(n.fam).label + (n.party ? ' for the whole party' : '') + (n.min >= 3 ? ' (Strong)' : '') : n.k === 'el' ? `${elCfg(n.el).label} damage` : n.k === 'race' ? `Killers vs ${n.races.join(', ')}` : n.k === 'dmg' ? 'Strong damage dealers' : n.k === 'bonus' ? 'Event bonus units' : n.k === 'avoid' ? `Avoid ${elCfg(n.el).label}-only hitters` : n.k === 'neutral' ? 'Non-elemental damage' : n.k === 'reflect' ? 'Damage that gets past reflect' : n.k === 'resel' ? `${elCfg(n.el).label} resistance` : n.k === 'clear' ? 'Units from players\' clears' : n.k === 'has' ? `A unit with ${n.what}` : n.k === 'spell' ? 'A unit that casts magic' : n.k === 'turns' ? `Damage to clear within ${n.n} turns` : n.k);
   function bringRows(needs, c, ms) {
     const sorted = [...needs].sort((a, b) => b.w - a.w);
     // with the date limit on, a job no unit out by then has at all is said plainly (it isn't the party's fault)
@@ -1106,7 +1129,7 @@ export async function teamView() {
     const w = Object.fromEntries(TYPES.map(t => [t, 0]));
     for (const n of needs) {
       if (n.k === 'fam') w[fam(n.fam).type] += n.w;
-      else if (n.k === 'dmg' || n.k === 'el' || n.k === 'race' || n.k === 'neutral' || n.k === 'reflect') w.DPS += n.w;
+      else if (n.k === 'dmg' || n.k === 'el' || n.k === 'race' || n.k === 'neutral' || n.k === 'reflect' || n.k === 'turns') w.DPS += n.w;
       else if (n.k === 'resel') w.Mitigator += n.w;
     }
     const sup = TYPES.filter(t => t !== 'DPS').sort((a, b) => w[b] - w[a]).slice(0, 3);
@@ -1285,6 +1308,7 @@ export async function teamView() {
         else if (n.k === 'el') bits.push(`${elCfg(n.el).label} damage`);
         else if (n.k === 'race') bits.push(`killers vs ${n.races.join(', ')}`);
         else if (n.k === 'dmg') bits.push(`damage (power ${Math.round(dmgOf(m, c))})`);
+        else if (n.k === 'turns') bits.push(`damage toward the ${n.n}-turn limit`);
         else if (n.k === 'neutral') bits.push('non-elemental damage');
         else if (n.k === 'reflect') bits.push('damage past reflect');
         else if (n.k === 'resel') bits.push(`${elCfg(n.el).label.toLowerCase()} resistance ${m.p.resEl?.[n.el] || 0}%`);
@@ -1368,6 +1392,23 @@ export async function teamView() {
 
   /* ---------- equipment and materia: a suggested set for each member (picking units never looks at gear) ---------- */
   let gearRun = 0;
+  // the last turn-limit check with gear ({ n, turns, chained, per, more }), for the mission list
+  let lastTurn = null;
+  // a ticked turn-limit mission against these gear cards: the turns per wave, chained too, and how much more damage it needs;
+  // also sets TURN_K (gear's share of the damage) for auto-pick from the same party with and without gear
+  function turnCheck(cards, c) {
+    const need = needsNow().find(n => n.k === 'turns');
+    if (!need?.waves?.length) return null;
+    const ins = cards.map(x => x.dmgIn).filter(Boolean);
+    if (!ins.length) return null;
+    const pd = partyDmg(party(), c);
+    const elOf = m => { const r = pd.rows.find(x => x[0] === m); const el = r?.[2] || null; return [el, el && pd.imp[el] ? pd.imp[el][0] : 0]; };
+    const t = turnsFor(ins, need.waves, () => elOf);
+    // TURN_K: the factor that makes the quick count (no gear) give the turns this one gives with gear
+    const qs = ins.map(x => x.m), q1 = quickTurns(qs, need.waves, 1);
+    if (Number.isFinite(t.turns) && Number.isFinite(q1) && t.turns > 0) { let lo = 1, hi = 64; for (let i = 0; i < 20; i++) { const mid = Math.sqrt(lo * hi); if (quickTurns(qs, need.waves, mid) > t.turns) lo = mid; else hi = mid; } TURN_K = hi; }
+    return { n: need.n, t: need.t, turns: t.turns, chained: t.chained, per: t.per, more: moreFor(t, need.n), waves: need.waves.length };
+  }
   const gearCache = new Map();
   // the clipboard, with the old way for WebViews and pages that refuse it
   async function copyText(text) {
@@ -1401,6 +1442,22 @@ export async function teamView() {
       return ` · party buff ${[E.buffA ? `ATK +${E.buffA}%${who(a)}` : '', E.buffM ? `MAG +${E.buffM}%${who(m)}` : ''].filter(Boolean).join(', ')}, on base stats`;
     };
     const anyChain = E.rows.some(r => r.chain);
+    // a ticked turn-limit mission: on track, or how much more damage a turn it needs
+    function turnLine() {
+      const T = turnCheck(cards, c);
+      if (!T) return null;
+      const was = lastTurn?.turns;
+      lastTurn = T;
+      // the mission list shows it too: only the event block is drawn again (the whole page would start the gear over)
+      if (was !== T.turns) queueMicrotask(() => { const nd = needsNow(), cc = ctxNow(nd); drawEvent(nd, cc, (cc.noMag ? party().map(nmView) : party()).map(fv)); });
+      const fin = Number.isFinite(T.turns);
+      return h('p.test-turn', { 'data-ok': T.turns <= T.n ? '1' : null }, h('b', `Mission "${T.t}": `),
+        !fin ? 'no damage the builder can read, so it can\'t tell.' : [`about ${T.turns} turn${T.turns === 1 ? '' : 's'}`,
+          T.waves > 1 ? ` (${T.per.map(w => `${w.label}: ${w.total > 0 ? Math.ceil(w.hp / w.total) : '–'}`).join(', ')})` : '',
+          Number.isFinite(T.chained) && T.chained < T.turns ? `, about ${T.chained} chained` : '', '. ',
+          T.turns <= T.n ? h('b', 'On track.') : [h('b', 'Short: '), `the party needs about ${T.more >= 10 ? Math.round(T.more) : T.more.toFixed(1)}× its damage a turn${Number.isFinite(T.chained) && T.chained <= T.n ? ' (or a steady chain)' : ''}.`],
+          T.more >= 4 ? h('span.dim', ' The estimate leaves out Limit Bursts, espers, skills that boost damage as they stack, and chains past ×2.5, which late fights are built around, so a gap this big says more about what it can\'t count than about the party. Auto-pick and the gear still lean on damage to close it.') : null]);
+    }
     // the enhancements left out for this party, and why (by the event's date, or what the save's copy has)
     function enhNote() {
       const ms = [...st.slots, st.friend].filter(m => m?.enh?.left?.length);
@@ -1418,6 +1475,7 @@ export async function teamView() {
       E.rows.length ? [
         h('p.test-sum', h('b', `About ${n(E.total)} a turn`), E.hp ? [` against ${boss.name}'s ${n(E.hp)} HP: `, h('b', `${E.turns} turn${E.turns === 1 ? '' : 's'}`), ' to win'] : ` against ${boss.name}`,
           anyChain ? [' · chained: about ', h('b', `${n(E.chained)} a turn`), E.hp ? `, ${E.turnsChained} turn${E.turnsChained === 1 ? '' : 's'}` : ''] : '', '.'),
+        turnLine(),
         E.hp && E.total > E.hp * 20 ? h('p.small.dim', `That is over ${fmt.num(Math.floor(E.total / E.hp))} times its HP: this fight came before skills grew this strong, so any of these units wins it in one turn. (The game also caps a single hit at about 2.1 billion, so the very large figures would not show in full.)`) : null,
         h('p.small.dim', `${boss.name}: `, brk(E.def, E.defNow, 'DEF', E.brkD), ' · ', brk(E.spr, E.sprNow, 'SPR', E.brkS),
           E.exact ? ' (its own stats, from Exvius Offline\'s tables)' : ' (no stats for this boss: typical values for its HP, so treat the numbers as rough)',
@@ -1482,7 +1540,8 @@ export async function teamView() {
     // again (one at a time, the page stays responsive), the rest keep their set and gain the job chips
     await new Promise(res => setTimeout(res, 0));
     if (run !== gearRun) return;
-    const { plan, notes } = partyPlan(cards, fight, estOf(cards, c)?.E || null, st.gearRole);
+    const tc = turnCheck(cards, c);
+    const { plan, notes } = partyPlan(cards, fight, estOf(cards, c)?.E || null, st.gearRole, tc ? { n: tc.n, turns: tc.turns } : null);
     const cards2 = [];
     for (let i = 0; i < ms.length; i++) {
       const m = ms[i], pl = plan[m.key];

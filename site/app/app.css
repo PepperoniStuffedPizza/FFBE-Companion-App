@@ -2779,3 +2779,5 @@ a.sk-link { color: inherit; text-decoration: none; } a.sk-link:hover, a.sk-link:
 .sec.folded > :not(.sh) { display: none !important; }
 .sec.folded > .sh { margin-bottom: 0; }
 @media (prefers-reduced-motion: reduce) { .sec-chev { transition: none; } }
+.test-turn { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--t-red, #e66); border-radius: 6px; background: color-mix(in srgb, currentColor 5%, transparent); }
+.test-turn[data-ok] { border-left-color: var(--t-green, #5c5); }

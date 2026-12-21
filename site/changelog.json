@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.55",
+    "date": "2026-12-21",
+    "changes": [
+      "Team Builder: tick a \"Clear within N turns\" mission and the damage estimate counts the turns the party needs, wave by wave (and with a full chain). It says whether that's on track, and if not, about how much more damage a turn it needs. For late content the estimate runs low, because it leaves out limit bursts, espers, stacking damage boosts and chains past ×2.5. The line says so when the gap is large.",
+      "Team Builder: with that mission ticked, auto-pick looks for the party that gets closest to the limit, in place of a flat \"more damage\" weight. The mission list shows about how many turns the suggested party takes.",
+      "Team Builder: when the party falls short of the limit, its damage dealers are geared with more weight on ATK or MAG and on killers. \"How the party works\" says why. Fights without a turn mission, or with it unticked, are unchanged; there is no turn setting of its own."
+    ]
+  },
+  {
     "version": "1.0.54",
     "date": "2026-12-20",
     "changes": [
