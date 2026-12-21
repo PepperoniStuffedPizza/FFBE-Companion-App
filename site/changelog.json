@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.0.56",
+    "date": "2026-12-21",
+    "changes": [
+      "Team Builder damage estimate: breaks now follow each boss's break resistances from its wiki page. A boss immune to DEF or SPR breaks keeps its full DEF or SPR, and the line says so (e.g. \"immune to SPR break: Emperor's Subdue does nothing here\"). Partial resistance, e.g. \"Resistant to MAG break (50%)\", lowers the break. Before, every break landed in full, which inflated the estimate many times over against such bosses (6× on Grand Seraph Ultima).",
+      "Team Builder: a boss immune to only some breaks is no longer read as immune to all, or as breakable on every stat. Auto-pick values breakers less against bosses that can't be DEF or SPR broken, where breaks only lower the boss's damage.",
+      "Team Builder: \"Clear in 11 turns or more\" is a minimum, not a turn limit. It is no longer read as one, so it doesn't push auto-pick or gear toward damage.",
+      "Team Builder damage estimate: the right-hand weapon's average damage variance now counts, as in the game's formula: 115% for one-handed weapons, 150% for most two-handed ones, 155% for two-handed axes, hammers, guns, fists and instruments, and 160% for bows. The table shows it per unit."
+    ]
+  },
+  {
     "version": "1.0.55",
     "date": "2026-12-21",
     "changes": [

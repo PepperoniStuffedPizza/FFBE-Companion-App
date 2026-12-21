@@ -773,9 +773,27 @@ export function bossOf(box, abilities, pattern = [], form = '') {
   return {
     name: (cleanWiki(f.name) || 'Boss') + (form ? ` (${form})` : ''), race: raceText, races: RACE_KEYS.filter(r => RACES[r].test(raceText)), level: cleanWiki(f.level),
     hp: num(String(f.hp || '').replace(/[^\d]/g, '')) || null, res, ail, other,
-    breakImmune: /immune to (all )?(stat )?breaks?|immune to (atk|def|mag|spr)/i.test(other) && !/vulnerable/i.test(other),
+    // immune to every stat's break ("Immune to ATK/DEF/SPR Break. Vulnerable to MAG break." is not: before 2026-12-21 a
+    // "Vulnerable" anywhere in the text read as no immunity at all)
+    breakImmune: BREAK_STATS.every(k => breakResOf(other)[k] >= 100),
     abil: a,
   };
+}
+
+// each stat's break resistance from the wiki's text (0-100, 100 = immune; missing = breaks fully). The app reads the same text
+// with the same rules (breakResOf in site/app/teamgear.js; the tests check they agree)
+export const BREAK_STATS = ['ATK', 'DEF', 'MAG', 'SPR'];
+export function breakResOf(other) {
+  const out = {};
+  for (const c of String(other || '').split(/\.\s|\s\/\s|;/)) {
+    if (!/break/i.test(c)) continue;
+    let st = (c.match(/\b(ATK|DEF|MAG|SPR)\b/gi) || []).map(x => x.toUpperCase());
+    if (!st.length && /break abilities|stat breaks|all breaks/i.test(c)) st = [...BREAK_STATS];
+    const pc = c.match(/(\d+)\s*%/);
+    const v = /immune/i.test(c) ? 100 : /resist/i.test(c) ? Math.min(100, pc ? +pc[1] : 50) : /vulnerable|susceptible/i.test(c) ? 0 : null;
+    if (v != null) for (const x of st) out[x] = v;
+  }
+  return out;
 }
 
 // The needs a boss group asks of a team. Weights are what the auto-pick works with; min is the level a family should reach.
@@ -866,7 +884,10 @@ export function needsFor(bosses, bonus, hasClears = false) {
   const hp = Math.max(...bosses.map(b => b.hp || 0));
   const big = hp >= 10e6;
   const immune = bosses.every(b => b.breakImmune);
-  add({ k: 'fam', fam: 'breaks', min: 2, w: immune ? 0.3 : big ? 2.5 : 1.5, why: immune ? `${who} ${names.length > 1 ? 'are' : 'is'} immune to breaks.` : big ? `${main.name} has ${hp.toLocaleString('en-US')} HP: breaks raise every hit.` : 'Breaks lower its damage and raise yours.' });
+  // immune to DEF and SPR breaks only: ATK / MAG breaks still lower what it deals, but no break raises the party's damage
+  const noDmg = !immune && bosses.every(b => { const r = breakResOf(b.other); return r.DEF >= 100 && r.SPR >= 100; });
+  add({ k: 'fam', fam: 'breaks', min: 2, w: immune ? 0.3 : noDmg ? 1 : big ? 2.5 : 1.5, why: immune ? `${who} ${names.length > 1 ? 'are' : 'is'} immune to breaks.` :
+    noDmg ? `${who} can't be DEF or SPR broken: ATK / MAG breaks only lower ${names.length > 1 ? 'their' : 'its'} damage.` : big ? `${main.name} has ${hp.toLocaleString('en-US')} HP: breaks raise every hit.` : 'Breaks lower its damage and raise yours.' });
   add({ k: 'fam', fam: 'buffs', min: 2, w: big ? 2.5 : 1.5, why: big ? 'A long fight: ATK/MAG buffs pay back every turn.' : '' });
   add({ k: 'fam', fam: 'raise', min: 1, w: 0.6, why: '' });
   add({ k: 'fam', fam: 'lb', min: 1, w: 0.5, why: '' });
@@ -1085,6 +1106,7 @@ export function missionsOf(bat, M) {
     const co = /companion included/i.test(t);
     if ((m = t.match(/^party of (\d+) or less/i))) Object.assign(o, { k: 'max', n: +m[1], co });
     else if ((m = t.match(/^party of (\d+) or more/i))) Object.assign(o, { k: 'min', n: +m[1], co });
+    else if (/\bturns? or (?:more|longer)\b|\bat least \d+ turns?/i.test(t)) o.k = 'other'; // a minimum, not a limit: shown, not checked
     else if ((m = t.match(/^clear (?:with)?in (\d+) turns?|^defeat .+? (?:with)?in (?:within )?(\d+) turns?/i))) Object.assign(o, { k: 'turns', n: +(m[1] || m[2]) });
     else if ((m = t.match(/^use (?:a|(\d+) or more) limit bursts?$/i))) Object.assign(o, { k: 'lb', n: +(m[1] || 1) });
     else if (/^(?:no|don't use) limit bursts?/i.test(t)) o.k = 'nolb';

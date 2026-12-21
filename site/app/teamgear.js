@@ -390,7 +390,8 @@ export function gearCards(party, fight, items, cut, P = {}, plan = {}) {
         h('thead', h('tr', h('th', { scope: 'col' }, 'Slot'), h('th', { scope: 'col' }, 'Suggested'), h('th', { scope: 'col' }, 'Out'))),
         h('tbody', SLOTS.map(row)))));
     // what the damage estimate needs: the stats with this gear and its passives, and the killers on each of the fight's races
-    card.dmgIn = { m, role: r.role, tot: r.tot, kil: Object.fromEntries(fight.races.map(rc => [rc, [Math.min(300, total(`kP~${rc}`)), Math.min(300, total(`kM~${rc}`))]])) };
+    const V = variance(r.set);
+    card.dmgIn = { m, role: r.role, tot: r.tot, wv: V.v, wpn: V.w ? `${V.w.two ? 'two-handed ' : ''}${V.w.type.toLowerCase()}` : null, kil: Object.fromEntries(fight.races.map(rc => [rc, [Math.min(300, total(`kP~${rc}`)), Math.min(300, total(`kM~${rc}`))]])) };
     // what the card suggests, for the copy button (gearList)
     card.r = r;
     card.gearSet = { name: m.name, friend: !!m.friend, items: SLOTS.map(([k]) => r.set[k]).filter(Boolean), set: r.set, id: m.id, opt };
@@ -439,31 +440,59 @@ export const rawOf = m => { const s = String(m.p.raw || '').split('|'), v = s.ma
   sATK: s[10] || '', sMAG: s[11] || '', sDEF: s[12] || '', sSPR: s[13] || '' }; };
 // which member's skill gives the best of one buff or break: "Primm's Rush" ("Rush +" reads "enhanced Rush")
 const srcOf = (ins, R, k, s) => { let bi = -1; R.forEach((r, i) => { if (r[k] > 0 && (bi < 0 || r[k] > R[bi][k])) bi = i; }); const sk = R[bi]?.[s] || ''; return bi < 0 ? null : { who: ins[bi].m.name, sk: / \+$/.test(sk) ? `enhanced ${sk.slice(0, -2)}` : sk || 'skill' }; };
+// what each stat's break does to a boss, from the wiki's text (0-100, 100 = immune; missing = breaks fully): "Immune to
+// ATK/DEF/SPR Break. Vulnerable to MAG break.", "Resistant to MAG break (50%)", "Partial resistance to break abilities" (50)
+export function breakResOf(other) {
+  const out = {};
+  for (const c of String(other || '').split(/\.\s|\s\/\s|;/)) {
+    if (!/break/i.test(c)) continue;
+    let st = (c.match(/\b(ATK|DEF|MAG|SPR)\b/gi) || []).map(x => x.toUpperCase());
+    if (!st.length && /break abilities|stat breaks|all breaks/i.test(c)) st = ['ATK', 'DEF', 'MAG', 'SPR'];
+    const pc = c.match(/(\d+)\s*%/);
+    const v = /immune/i.test(c) ? 100 : /resist/i.test(c) ? Math.min(100, pc ? +pc[1] : 50) : /vulnerable|susceptible/i.test(c) ? 0 : null;
+    if (v != null) for (const x of st) out[x] = v;
+  }
+  return out;
+}
+const brC = new WeakMap(), breakRes = b => { if (!b || typeof b !== 'object') return breakResOf(''); let r = brC.get(b); if (!r) brC.set(b, (r = breakResOf(b.other))); return r; };
+// the break that lands: the party's best, capped at 95%, less what the boss resists
+const landed = (p, res) => Math.min(95, p) * (1 - (res || 0) / 100);
+// weapon variance (the wiki's Mechanics page): the average of the right-hand weapon's random range, which the game applies to
+// physical and magic damage alike. One-handed weapons average 115%, two-handed 150% (155% for axes, hammers, guns, fists and
+// instruments, 160% for bows); no weapon is 100%
+const VAR2 = { Bow: 1.6, Axe: 1.55, Hammer: 1.55, Gun: 1.55, 'Fist Weapon': 1.55, Instrument: 1.55 };
+export const variance = set => {
+  const w = [set?.R, set?.L].find(x => x?.slot === 'Weapon');
+  if (!w) return { v: 1, w: null };
+  return { v: w.type === 'Bow' ? 1.6 : w.two ? VAR2[w.type] || 1.5 : 1.15, w };
+};
 export const CHAIN = 2.5; // a steady chain with a partner of the same family, on average (the game's cap is ×4)
 // ins: [{ m, tot, kil }] (gear cards' dmgIn), boss: a fight's boss, elOf(m) -> [element or null, imperil %] for that member
 export function damageEstimate(ins, boss, elOf) {
   const B = bossStats(boss), [, DEF, , SPR] = B.st, races = boss?.races || [];
   const R = ins.map(x => rawOf(x.m));
   const buffA = Math.max(0, ...R.map(r => r.bATK)), buffM = Math.max(0, ...R.map(r => r.bMAG));
-  const brkD = Math.min(95, Math.max(0, ...R.map(r => r.kDEF))), brkS = Math.min(95, Math.max(0, ...R.map(r => r.kSPR)));
+  const BR = breakRes(boss), wantD = Math.min(95, Math.max(0, ...R.map(r => r.kDEF))), wantS = Math.min(95, Math.max(0, ...R.map(r => r.kSPR)));
+  const brkD = landed(wantD, BR.DEF), brkS = landed(wantS, BR.SPR);
   const def = Math.max(1, DEF * (1 - brkD / 100)), spr = Math.max(1, SPR * (1 - brkS / 100));
   const fams = ins.map(x => (x.m.u.kit || []).filter(k => k.startsWith('chain|')));
   const rows = ins.map((x, i) => {
     const r = R[i], base = x.m.p.stats || [], [el, imp] = elOf(x.m), lvl = 1 + levelOf(x.m.tier) / 100;
     const resv = el && boss?.res ? boss.res[el] : 0, res = resv === 'null' ? 100 : +resv || 0;
     const elF = el ? Math.max(0, 1 - (res - (imp || 0)) / 100) : 1;
+    const wv = x.wv || 1;
     const kil = k => (races.length ? races.reduce((a, rc) => a + (x.kil?.[rc]?.[k] || 0), 0) / races.length : 0);
     const opt = [];
-    if (r.P) { const atk = (x.tot.ATK ?? base[2] ?? 0) + (base[2] || 0) * buffA / 100, k = kil(0); opt.push({ kind: 'P', stat: atk, def, mod: r.P, kill: k, per: (atk * atk / def) * r.P * (1 + k / 100) * elF * lvl * 0.925 }); }
-    if (r.M) { const mag = (x.tot.MAG ?? base[4] ?? 0) + (base[4] || 0) * buffM / 100, k = kil(1); opt.push({ kind: 'M', stat: mag, def: spr, mod: r.M, kill: k, per: (mag * mag / spr) * r.M * (1 + k / 100) * elF * lvl * 0.925 }); }
+    if (r.P) { const atk = (x.tot.ATK ?? base[2] ?? 0) + (base[2] || 0) * buffA / 100, k = kil(0); opt.push({ kind: 'P', stat: atk, def, mod: r.P, kill: k, per: (atk * atk / def) * r.P * (1 + k / 100) * elF * lvl * wv * 0.925 }); }
+    if (r.M) { const mag = (x.tot.MAG ?? base[4] ?? 0) + (base[4] || 0) * buffM / 100, k = kil(1); opt.push({ kind: 'M', stat: mag, def: spr, mod: r.M, kill: k, per: (mag * mag / spr) * r.M * (1 + k / 100) * elF * lvl * wv * 0.925 }); }
     const best = opt.sort((a, b) => b.per - a.per)[0];
     const chain = fams[i].some(f => fams.some((g, j) => j !== i && R[j] && (R[j].P || R[j].M) && g.includes(f)));
-    return best ? { m: x.m, ...best, el, elF, res, imp: imp || 0, lvl, cast: r.cast, chain } : null;
+    return best ? { m: x.m, ...best, el, elF, res, imp: imp || 0, lvl, wv, wpn: x.wpn || null, cast: r.cast, chain } : null;
   }).filter(Boolean).filter(r => r.per > 0).sort((a, b) => b.per - a.per);
   const total = rows.reduce((a, r) => a + r.per, 0), chained = rows.reduce((a, r) => a + r.per * (r.chain ? CHAIN : 1), 0);
   const hp = +boss?.hp || 0;
   return { rows, total, chained, hp, turns: hp && total ? Math.ceil(hp / total) : null, turnsChained: hp && chained ? Math.ceil(hp / chained) : null,
-    exact: B.exact, def: DEF, spr: SPR, defNow: def, sprNow: spr, buffA, buffM, brkD, brkS,
+    exact: B.exact, def: DEF, spr: SPR, defNow: def, sprNow: spr, buffA, buffM, brkD, brkS, wantD, wantS, resD: BR.DEF || 0, resS: BR.SPR || 0,
     src: { ATK: srcOf(ins, R, 'bATK', 'sATK'), MAG: srcOf(ins, R, 'bMAG', 'sMAG'), DEF: srcOf(ins, R, 'kDEF', 'sDEF'), SPR: srcOf(ins, R, 'kSPR', 'sSPR') } };
 }
 
@@ -600,7 +629,7 @@ export function quickTurns(ms, waves, k = 1) {
     const boss = w.top ??= w.bosses.reduce((a, b) => ((+b.hp || 0) > (+a?.hp || 0) ? b : a), null);
     const hp = w.hp ??= w.bosses.reduce((a, b) => a + (+b.hp || 0), 0);
     if (!hp || !boss) continue;
-    const [, DEF, , SPR] = bossStats(boss).st, def = Math.max(1, DEF * (1 - kD / 100)), spr = Math.max(1, SPR * (1 - kS / 100));
+    const BR = breakRes(boss), [, DEF, , SPR] = bossStats(boss).st, def = Math.max(1, DEF * (1 - landed(kD, BR.DEF) / 100)), spr = Math.max(1, SPR * (1 - landed(kS, BR.SPR) / 100));
     let tot = 0;
     for (const m of ms) {
       const r = rawP(m), base = m.p.stats || [], lvl = 1 + levelOf(m.tier) / 100;

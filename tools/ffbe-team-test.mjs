@@ -569,6 +569,47 @@ await test('damage estimate: the formula on a mock party (breaks, buffs, killers
   assert.equal(Gr.damageEstimate(ins, { name: 'X', hp: 5e6 }, () => [null, 0]).exact, false);
 });
 
+await test('breaks a boss resists: read from its wiki text per stat, and the estimate breaks only what lands', () => {
+  const t = Gr.breakResOf('Immune to Gravity and Death. Immune to ATK/DEF/SPR Break. Vulnerable to MAG break.');
+  assert.deepEqual(t, { ATK: 100, DEF: 100, SPR: 100, MAG: 0 });
+  assert.deepEqual(Gr.breakResOf('Resistant to MAG break (50%) / Vulnerable to ATK/DEF break'), { MAG: 50, ATK: 0, DEF: 0 });
+  assert.deepEqual(Gr.breakResOf('Partial resistance to break abilities'), { ATK: 50, DEF: 50, MAG: 50, SPR: 50 });
+  assert.deepEqual(Gr.breakResOf('80% ATK/DEF/MAG/SPR break resistance'), { ATK: 80, DEF: 80, MAG: 80, SPR: 80 });
+  assert.deepEqual(Gr.breakResOf(''), {});
+  const unit = (name, raw, stats) => { const m = mk(name); m.tier = '7'; m.p.stats = stats; m.p.raw = raw; return m; };
+  const mage = unit('Breaker', '0|10|1|0|0|0|85|0|0|0||||Subdue', [0, 0, 0, 0, 100, 0]), ins = [{ m: mage, tot: { MAG: 100 }, kil: {} }];
+  const boss = o => ({ name: 'B', hp: 1e6, st: [1, 100, 1, 100], other: o });
+  const imm = Gr.damageEstimate(ins, boss('Immune to ATK/DEF/SPR Break. Vulnerable to MAG break.'), () => [null, 0]);
+  assert.equal(imm.sprNow, 100); assert.equal(imm.brkS, 0); assert.equal(imm.wantS, 85); assert.equal(imm.resS, 100);
+  const half = Gr.damageEstimate(ins, boss('Resistant to SPR break (50%)'), () => [null, 0]);
+  near(half.brkS, 42.5, 'half the break'); near(half.sprNow, 57.5, 'SPR after half the break');
+  near(Gr.damageEstimate(ins, boss('Vulnerable to ATK/DEF/MAG/SPR break'), () => [null, 0]).sprNow, 15, 'full break');
+  // the quick count follows: immune takes about 85% / 15% ≈ 5.7 times the turns
+  const w = o => [{ label: 'W', bosses: [{ ...boss(o), hp: 1e7 }] }];
+  assert.ok(Gr.quickTurns([mage], w('Immune to DEF/SPR break')) > 5 * Gr.quickTurns([mage], w('')));
+});
+
+await test('weapon variance: the right-hand weapon\'s average (115% one-handed, 150-160% two-handed, none 100%) in the estimate', () => {
+  const W1 = (type, two = false) => ({ slot: 'Weapon', type, two });
+  assert.equal(Gr.variance({}).v, 1);
+  assert.equal(Gr.variance({ R: W1('Sword') }).v, 1.15);
+  assert.equal(Gr.variance({ R: W1('Great Sword', true) }).v, 1.5);
+  assert.equal(Gr.variance({ R: W1('Axe', true) }).v, 1.55);
+  assert.equal(Gr.variance({ R: W1('Bow', true) }).v, 1.6);
+  assert.equal(Gr.variance({ R: W1('Dagger'), L: W1('Great Sword', true) }).v, 1.15, 'dual wield: the right hand\'s');
+  assert.equal(Gr.variance({ R: null, L: W1('Rod') }).v, 1.15);
+  const m = mk('Hitter'); m.tier = '7'; m.p.stats = [0, 0, 100, 0, 0, 0]; m.p.raw = '10|0|1|0|0|0|0|0|0|0';
+  const boss = { name: 'B', hp: 1e6, st: [1, 100, 1, 100] };
+  const a = Gr.damageEstimate([{ m, tot: { ATK: 100 }, kil: {} }], boss, () => [null, 0]).rows[0];
+  const b = Gr.damageEstimate([{ m, tot: { ATK: 100 }, kil: {}, wv: 1.5, wpn: 'two-handed great sword' }], boss, () => [null, 0]).rows[0];
+  near(b.per, a.per * 1.5, 'x1.5'); assert.equal(b.wpn, 'two-handed great sword');
+});
+
+await test('"Clear in N turns or more" is a minimum, not a turn limit', () => {
+  const ms = W.missionsOf({ battles: [{ label: '', missions: [['Clear in 11 turns or more'], ['Clear within 5 turns']] }] }, { school: {}, origins: new Map() });
+  assert.equal(ms[0].k, 'other'); assert.equal(ms[1].k, 'turns'); assert.equal(ms[1].n, 5);
+});
+
 /* ---------- 2. the built data ---------- */
 console.log('2. Built data');
 const units = JSON.parse(await fs.readFile(path.join(DATA, 'units.json'), 'utf8'));
@@ -578,6 +619,17 @@ const events = await Promise.all((await fs.readdir(evDir)).filter(f => f.endsWit
 const missions = events.flatMap(([f, e]) => (e.missions || []).map(m => ({ ...m, f })));
 const KIND_TEXT = { max: /^party of \d+ or less/i, min: /^party of \d+ or more/i, turns: /turns?/i, lb: /limit burst/i, nolb: /limit burst/i, noko: /k\.?o/i,
   items: /items?/i, nomagic: /^no .*magic/i, spell: /^use magic/i, deal: /^deal \w+ damage/i, only: /^clear with only/i, esper: /esper/i, chain: /chain/i };
+await test('break resistances: the app and the tool read every boss\'s text the same way, and "immune" means every stat', () => {
+  // the tool reads it the same way, on every boss in the data
+  for (const [, e] of events) for (const g of e.groups) for (const bs of g.bosses) {
+    assert.deepEqual(Gr.breakResOf(bs.other), W.breakResOf(bs.other), bs.other);
+    assert.equal(bs.breakImmune, W.BREAK_STATS.every(k => (W.breakResOf(bs.other)[k] || 0) >= 100), `${e.key}: ${bs.name}`);
+  }
+});
+await test('no "turns or more" mission is read as a turn limit', () => {
+  const bad = missions.filter(m => m.k === 'turns' && /\bturns? or (more|longer)\b|\bat least \d+ turns?/i.test(m.t));
+  assert.deepEqual(bad.map(m => `${m.f}: ${m.t}`), []);
+});
 await test('damage data: every unit carries its raw attack column; most bosses, wiki ones too, have their own stats', () => {
   const ri = tu.fields.indexOf('raw');
   assert.equal(ri, tu.fields.length - 1, 'raw is the last column');

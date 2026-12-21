@@ -803,6 +803,12 @@ Feedback from a player using the website, passed on by the owner, who asked to f
 - [x] team.js: D.pick(id, copy) picks the last version allowed by the event date (D.enhCut, set by syncEnh() on each draw from the Equipment date switch; members and the pool are made again when it changes) and by the save copy's enhancements (account owned[].up via save-map up names; Japanese-only names count as can't-tell; a friend's unit ignores your copy). The estimate names buff and break sources and lists what was left out and why.
 - [x] Tests: the batches and Primm's versions (40% / 250%); the page by date, with the switch off, and with a made-up save whose Primm has only Molotov +2.
 
+## Phase 90: Break resistances, minimum-turn missions, weapon variance v1.0.56 (2026-12-21)
+- [x] The user asked why the estimate looked exaggerated (Grand Seraph Ultima: 268M a turn on 4M HP). Found that the boss is immune to ATK/DEF/SPR breaks, but the estimate applied an 85% SPR break (SPR 25 -> 4, x6.25), and that `breakImmune` was false whenever the text also said "Vulnerable to MAG break". Skill modifiers (Flare 70x, Curse Flare 1,100x) and the formula match the wiki. Fixed all three at the user's yes.
+- [x] teamgear.js: breakResOf(other) per stat (immune 100, "resistant (N%)", "partial" 50, vulnerable 0); damageEstimate, quickTurns break only what lands; variance(set): the right hand's weapon (one-handed 1.15, two-handed 1.5 / 1.55 / bow 1.6), dmgIn.wv, shown in the table.
+- [x] tools/ffbe-team.mjs: the same breakResOf; breakImmune = every stat immune; the breaks need weighs 1 when no DEF/SPR break lands; "turns or more" / "at least N turns" missions are "other". Data patched in place (13 bosses, 114 breaks needs, 2 missions) rather than rebuilt, since a rebuild drops the EO stats added by another step.
+- [x] Tests: breakResOf cases, the app and tool agreeing on every boss, the estimate and quick count with immune and half-resisted breaks, variance, missions.
+
 ## Phase 89: Turn-limit missions drive the estimate, auto-pick and gear v1.0.55 (2026-12-21)
 - [x] The user turned down a standing turn target ("only if a mission requires it") and dropped the presets; built the mission-driven version at their yes.
 - [x] teamgear.js: turnsFor (turns per wave from the estimate, chained too), moreFor (damage factor the limit needs), quickTurns (gearless count for auto-pick, cached per unit), partyPlan(..., turn): when short, damage dealers get ATK/MAG weight and killers x1.5.

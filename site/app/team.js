@@ -1435,7 +1435,12 @@ export async function teamView() {
     const n = v => fmt.compact(Math.round(v));
     const pick = bosses.length > 1 ? h('div.fg-chips', { role: 'group', 'aria-label': 'Boss' }, bosses.map((b, i) => h('button.chip', { type: 'button', 'aria-pressed': String(i === st.eb), onclick() { st.eb = i; drawEstimate(cards, c); } }, b.name))) : null;
     const who = x => (x ? ` (${x.who}'s ${x.sk})` : '');
-    const brk = (v, now, k, p) => `${k} ${fmt.num(v)}${p ? ` → ${fmt.num(Math.round(now))} after a${/^(8|11|18)/.test(String(p)) ? 'n' : ''} ${p}% break${who(E.src[k])}` : ''}`;
+    // the break that lands, less what the boss resists; a boss immune to it says so, and whose skill does nothing here
+    const brk = (v, now, k, p, want, res) => {
+      if (want && res >= 100) return `${k} ${fmt.num(v)} (immune to ${k} break${E.src[k] ? `: ${E.src[k].who}'s ${E.src[k].sk} does nothing here` : ''})`;
+      const q = Math.round(p);
+      return `${k} ${fmt.num(v)}${q ? ` → ${fmt.num(Math.round(now))} after a${/^(8|11|18)/.test(String(q)) ? 'n' : ''} ${q}% break${who(E.src[k])}${res ? ` (${want}%, less its ${res}% break resistance)` : ''}` : ''}`;
+    };
     const buffSay = () => {
       const a = E.src.ATK, m = E.src.MAG;
       if (E.buffA && E.buffM && a && m && a.who === m.who && a.sk === m.sk && E.buffA === E.buffM) return ` · party buff ATK and MAG +${E.buffA}%${who(a)}, on base stats`;
@@ -1477,7 +1482,7 @@ export async function teamView() {
           anyChain ? [' · chained: about ', h('b', `${n(E.chained)} a turn`), E.hp ? `, ${E.turnsChained} turn${E.turnsChained === 1 ? '' : 's'}` : ''] : '', '.'),
         turnLine(),
         E.hp && E.total > E.hp * 20 ? h('p.small.dim', `That is over ${fmt.num(Math.floor(E.total / E.hp))} times its HP: this fight came before skills grew this strong, so any of these units wins it in one turn. (The game also caps a single hit at about 2.1 billion, so the very large figures would not show in full.)`) : null,
-        h('p.small.dim', `${boss.name}: `, brk(E.def, E.defNow, 'DEF', E.brkD), ' · ', brk(E.spr, E.sprNow, 'SPR', E.brkS),
+        h('p.small.dim', `${boss.name}: `, brk(E.def, E.defNow, 'DEF', E.brkD, E.wantD, E.resD), ' · ', brk(E.spr, E.sprNow, 'SPR', E.brkS, E.wantS, E.resS),
           E.exact ? ' (its own stats, from Exvius Offline\'s tables)' : ' (no stats for this boss: typical values for its HP, so treat the numbers as rough)',
           E.buffA || E.buffM ? buffSay() : ''),
         enhNote(),
@@ -1487,8 +1492,8 @@ export async function teamView() {
             h('td', `${r.kind === 'P' ? 'Physical' : 'Magic'}${r.el ? ` · ${elCfg(r.el).label}` : ''}`),
             h('td.num', n(r.per), r.chain ? h('span.dim.small', ` (×${CHAIN} chained)`) : null),
             h('td.small', `${r.kind === 'P' ? 'ATK' : 'MAG'} ${fmt.num(Math.round(r.stat))}² ÷ ${r.kind === 'P' ? 'DEF' : 'SPR'} ${fmt.num(Math.round(r.def))} × ${r.mod}x${r.cast > 1 ? ` (${r.cast} casts)` : ''}`
-              + `${r.kill ? ` × killers +${Math.round(r.kill)}%` : ''}${r.el ? ` × ${elCfg(r.el).label.toLowerCase()} ${r.elF.toFixed(2)}${r.imp ? ` (imperil ${r.imp}%)` : ''}` : ''} × level ${r.lvl.toFixed(2)}`)))))),
-        h('p.fine', 'The game\'s damage formula as players documented it: ATK² ÷ DEF (MAG² ÷ SPR for magic), times the best attack a turn from the unit\'s skills (with its casts), its killers and the suggested gear\'s, the element against the boss\'s resistance with the party\'s imperil, the level factor and the average random spread. ',
+              + `${r.kill ? ` × killers +${Math.round(r.kill)}%` : ''}${r.el ? ` × ${elCfg(r.el).label.toLowerCase()} ${r.elF.toFixed(2)}${r.imp ? ` (imperil ${r.imp}%)` : ''}` : ''} × level ${r.lvl.toFixed(2)}${r.wv !== 1 ? ` × weapon ${r.wv.toFixed(2)} (${r.wpn})` : ''}`)))))),
+        h('p.fine', 'The game\'s damage formula as players documented it: ATK² ÷ DEF (MAG² ÷ SPR for magic), times the best attack a turn from the unit\'s skills (with its casts), its killers and the suggested gear\'s, the element against the boss\'s resistance with the party\'s imperil, the level factor, the right-hand weapon\'s average variance (115% one-handed, 150-160% two-handed) and the average random spread. Breaks follow the boss\'s break resistances from its wiki page. ',
           `A chain with a partner of the same chain family multiplies it again (the game caps it at ×4; ×${CHAIN} is a steady average). It leaves out Limit Bursts, turns spent on buffs, breaks and imperils, espers, and skills that grow over turns, so treat it as a guide.`),
       ] : h('p.dim', 'Nobody in the party has a damage skill the builder can read.'));
   }
